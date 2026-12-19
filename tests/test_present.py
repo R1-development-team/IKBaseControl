@@ -14,9 +14,13 @@ SIZE = np.array([.125] * 3)
 
 
 def lifted(pitch_deg, offset):
-    """骨盤 (0.30, 0.04, −0.0975) の箱に近づいて 5 cm 持ち上げ、箱座標で offset ずれた観測から T_tcp_box を作る。"""
+    """骨盤 (0.30, 0.04, −0.0975) の箱に近づいて 5 cm 持ち上げ、箱座標で offset ずれた観測から T_tcp_box を作る。
+
+    腰の yaw と roll は立ち姿勢（g1_home.json）の値、pitch だけを pitch_deg にする（イシューの再現条件）。
+    """
     cfg, frames = config.load(), TorsoFrames()
-    T_tp = frames.torso_from_pelvis([0, 0, np.radians(pitch_deg)])
+    waist, _ = run_g1.home_state()
+    T_tp = frames.torso_from_pelvis([waist[0], waist[1], np.radians(pitch_deg)])
     T_pb = np.eye(4)
     T_pb[:3, 3] = .30, .04, -.0975
     _, arm = run_g1.home_state()
@@ -38,9 +42,23 @@ def test_present_round_trip_clears_torso(pitch, offset):
     assert plan.ok, plan.reason
     assert all(v.ok for v in plan.views) and len({v.face for v in plan.views}) == 4
     fk = TorsoFK(frames)
-    for path in (plan.route, plan.route[::-1]):  # 提示へ、返却へ（スピンドル 0°）
-        assert path_intrusion(fk, T_tcp_box, SIZE, path)[0] <= 0
-    assert sweep_intrusion(fk, T_tcp_box, SIZE, plan.q) <= 0  # 提示位置でスピンドルを1回転
+    clearance = cfg["present"]["body_clearance_m"]
+    # 返却: 提示の経路を逆にたどって持上げ位置へ、そこから置く高さへ下ろす（put_back と同じ直線）
+    ik = make_ik(ap.down, ap.side, cfg["ik"])
+    place = ap.contact_point - ap.down * (cfg["pick"]["press_m"] + cfg["place"]["clearance_m"])
+    back = plan.route[::-1] + line(ik, lift_q, ik.transform(lift_q)[0], place)
+    for path in (plan.route, back):  # スピンドル 0°（4面撮って 360° に戻した向き）
+        assert path_intrusion(fk, T_tcp_box, SIZE, path, 0., clearance)[0] <= 0
+    assert sweep_intrusion(fk, T_tcp_box, SIZE, plan.q, clearance) <= 0  # 提示位置でスピンドルを1回転
+
+
+def test_present_stops_before_moving_when_box_hits_torso():
+    """どの経路でも箱が胴体に当たるなら、経路を返さずに理由を返す（動く前に止める）。"""
+    cfg, frames, ap, lift_q, T_tcp_box = lifted(7, (-.01, .01))
+    present = dict(cfg["present"], body_clearance_m=.30)  # 30 cm 空けるのは無理 = どの候補も当たる
+    plan = plan_present_route(frames.torso_from_optical(), T_tcp_box, SIZE, lift_q, ap.down, ap.side, K, (640, 480),
+                              present, cfg["ik"])
+    assert not plan.ok and not plan.route and "胴体" in plan.reason
 
 
 def test_align_turn():
