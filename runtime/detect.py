@@ -58,3 +58,18 @@ def run_detect(ctx):
           % (np.round(accepted.T[:3, 3], 3), np.round(accepted.size, 3), np.round(accepted.top_center, 3)))
     print("[detect] 机と箱の底面の距離 %.1f mm、机の高さ（torso の上方向）%.3f m"
           % (1000 * accepted.desk_gap, desk_height(view, T_opt, up)))
+
+
+def observe_boxes(ctx, duration_s):
+    """duration_s の間、箱を認識し続けて torso 座標の BoxInTorso の列を返す（採用の条件は見ない）。"""
+    camera, frames = ctx.camera(), ctx.frames()
+    detector = BoxDetector()
+    height = ctx.cfg["perception"]["box_size_m"][2]
+    boxes, deadline = [], time.monotonic() + duration_s
+    while time.monotonic() < deadline:
+        frame = camera.next(timeout=2.)
+        T_opt, T_pel = frames.at(frame)
+        view = detector.update(frame.depth, cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY), frame.K, frame.stamp_ns)
+        if view.found:
+            boxes.append(box_in_torso(view, T_opt, T_pel, height=height))
+    return boxes

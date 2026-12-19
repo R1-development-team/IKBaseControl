@@ -3,4 +3,4 @@ scipy
 pyyaml
 opencv-python-headless<4.11  # 実機の ROS 環境では apt の OpenCV（aruco 付き）でも可
 pytest
-# 実機: unitree_sdk2py、ROS 2 Foxy（rclpy、message_filters、tf2_ros）
+# 実機: unitree_sdk2py、pyserial、ROS 2 Foxy（rclpy、message_filters、tf2_ros）

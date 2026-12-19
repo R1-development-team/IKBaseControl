@@ -72,6 +72,10 @@ class ApproachPlan:
     worst_residual_mm: float = 0.
     worst_tilt_deg: float = 0.
     min_margin_rad: float = 0.
+    down: np.ndarray = None  # IK 座標（pelvis0）の下向き
+    side: np.ndarray = None  # IK 座標のパッドの方位
+    pre_point: np.ndarray = None  # IK 座標
+    contact_point: np.ndarray = None  # IK 座標
 
     @property
     def contact_q(self):
@@ -126,6 +130,40 @@ def plan_approach(box_T_torso, box_size, T_torso_pelvis, arm_q, pick_cfg, ik_cfg
         plan.worst_tilt_deg = float(np.degrees(max(r[1] for r in res)))
         plan.min_margin_rad = min(ik.margin(q) for q in [plan.via_q] + plan.pre_path + plan.contact_path)
         plan.ok, plan.reason = True, "ok"
+        plan.down, plan.side, plan.pre_point, plan.contact_point = -up, side, pre, contact
         if best is None or plan.min_margin_rad > best.min_margin_rad:
             best = plan
     return best or ApproachPlan(False, " / ".join(sorted(set(reasons))))
+
+
+def make_ik(down, side, ik_cfg):
+    return TorsoTopIK(down, side, ik_cfg["max_residual_m"], ik_cfg["max_tilt_deg"])
+
+
+class TorsoFK:
+    """左腕の関節角から torso ← TCP を求める（腰の角度によらない）。"""
+
+    def __init__(self, frames=None):
+        frames = frames or TorsoFrames()
+        self.T_torso_ik = frames.torso_from_pelvis(np.zeros(3))  # torso ← pelvis0
+        self.ik = TopIK(URDF)
+
+    def torso_from_tcp(self, q, spindle_deg=0.):
+        p, r = self.ik.transform(q)
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = r, p
+        if spindle_deg:
+            T[:3, :3] = T[:3, :3] @ Rotation.from_rotvec([np.radians(spindle_deg), 0, 0]).as_matrix()
+        return self.T_torso_ik @ T
+
+
+def judge_lift(T_tcp0, T_tcp1, box0, box1, fail_ratio):
+    """手先から見た箱の中心の変化で、箱が手と一緒に動いたかを判定する（torso 座標）。
+
+    箱が手についていれば変化はほぼ 0。箱が残れば、手の移動量と同じだけ変わる。
+    """
+    p0 = np.linalg.inv(T_tcp0) @ np.r_[box0, 1]
+    p1 = np.linalg.inv(T_tcp1) @ np.r_[box1, 1]
+    delta = float(np.linalg.norm(p1[:3] - p0[:3]))
+    hand = float(np.linalg.norm(T_tcp1[:3, 3] - T_tcp0[:3, 3]))
+    return delta < fail_ratio * hand, delta, hand

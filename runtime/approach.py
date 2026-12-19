@@ -4,7 +4,7 @@ import time
 import numpy as np
 
 from controller.g1_kinematics import TorsoFrames
-from controller.pick import plan_approach
+from controller.pick import line, make_ik, plan_approach
 from controller.waist import Settle
 from . import results
 
@@ -34,13 +34,25 @@ def report(plan):
           % (plan.worst_residual_mm, plan.worst_tilt_deg, plan.min_margin_rad))
 
 
-def check(ctx, waist, arm, offline):
+def check(ctx, waist, arm, offline, lift=False):
+    """approach（lift=True なら持上げまで）の IK が解けるかを確認する。"""
     T_pb, size = box_pelvis(ctx, allow_default=offline)
     frames = TorsoFrames()
     T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])  # posture 後の腰
     plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames)
     report(plan)
-    return plan.ok
+    if not plan.ok or not lift:
+        return plan.ok
+    ik = make_ik(plan.down, plan.side, ctx.cfg["ik"])
+    try:
+        path = line(ik, plan.contact_q, plan.contact_point,
+                    plan.contact_point - plan.down * ctx.cfg["pick"]["lift_m"])
+    except ValueError as exc:
+        print("[lift] NG: %s" % exc)
+        return False
+    print("[lift] IK OK: %.0f mm 持上げ、可動範囲までの最小余裕 %.2f rad"
+          % (1000 * ctx.cfg["pick"]["lift_m"], min(ik.margin(q) for q in path)))
+    return True
 
 
 def move(ctx, q, tol, settle_s=0., timeout=None):
@@ -81,5 +93,6 @@ def run_approach(ctx):
     error = move(ctx, plan.contact_q, ik["joint_tol_rad"], ik["settle_s"])
     print("[approach] ゴール: 関節の誤差 %.3f rad" % error)
     ctx.approach = dict(pre_q=plan.pre_path[-1], contact_q=plan.contact_q, top_torso=plan.top_torso,
-                        T_pelvis_box=T_pb, size_m=size)
+                        T_pelvis_box=T_pb, size_m=size, down=plan.down, side=plan.side,
+                        pre_point=plan.pre_point, contact_point=plan.contact_point)
     results.save("approach", ctx.approach)

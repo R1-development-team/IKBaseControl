@@ -19,6 +19,10 @@ waist:
   settle_s: 1.0
   timeout_s: 15.0
 
+hand:                    # 左手の吸着ハンド（ESP32、suction_hand_esp32 5d37634）
+  port: /dev/left_hand
+  encoder_sign: 1        # スピンドルの正方向に合わせて実機で確認
+
 camera:                  # 頭部 RealSense（現場の topic 名に合わせる）
   rgb_topic: /camera/camera/color/image_raw
   depth_topic: /camera/camera/aligned_depth_to_color/image_raw   # RGB に位置合わせした 16UC1 mm

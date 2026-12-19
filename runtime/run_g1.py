@@ -20,7 +20,7 @@ from robot_io.g1_upper import UpperBody
 from .config import DEFAULT, load
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
-IMPLEMENTED = ("posture", "detect", "approach")
+IMPLEMENTED = ("posture", "detect", "approach", "grasp", "lift")
 MOTION = ("posture", "approach", "grasp", "lift", "present", "inspect", "return")  # rt/arm_sdk に指令する工程
 HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
 
@@ -43,6 +43,9 @@ class Context:
         self.box_pelvis = None  # detect の結果 (T_pelvis_box, size)
         self.approach = None  # approach の結果
         self.posture_done = False
+        self.grasped = False
+        self.lift = None
+        self._hand = None
 
     def camera(self):
         if self._camera is None:
@@ -57,12 +60,21 @@ class Context:
             self._frames = FrameSource(self.cfg["tf"], camera, self.bridge)
         return self._frames
 
+    def hand(self):
+        if self._hand is None:
+            from .hand import HandService
+            self._hand = HandService(self.cfg["hand"])
+            self._hand.wait_ready()
+        return self._hand
+
     def ensure_posture(self):
         """指令する工程の前に、腰が posture の角度になっていなければ曲げる（単独実行のとき）。"""
         if not self.posture_done:
             run_posture(self)
 
     def close(self):
+        if self._hand is not None:
+            self._hand.close()  # ポンプが ON なら OFF にする
         if self._camera is not None:
             self._camera.close()
         if self.bridge is not None:
@@ -97,9 +109,10 @@ def check_ik(ctx, stages, offline):
             else:
                 from .detect import run_detect
                 run_detect(ctx)  # 認識だけで、指令は出さない
-        elif stage == "approach":
-            from .approach import check
-            ok &= check(ctx, waist, arm, offline)
+        elif stage in ("approach", "grasp", "lift"):
+            if stage == "approach" or "approach" not in stages:  # 単独の grasp/lift は approach も動かす
+                from .approach import check
+                ok &= check(ctx, waist, arm, offline, lift=stage == "lift" or "lift" in stages)
         else:
             print("[%s] 未実装" % stage)
             ok = False
@@ -144,6 +157,12 @@ def run_stage(ctx, stage):
     elif stage == "approach":
         from .approach import run_approach
         run_approach(ctx)
+    elif stage == "grasp":
+        from .grasp import run_grasp
+        run_grasp(ctx)
+    elif stage == "lift":
+        from .grasp import run_lift
+        run_lift(ctx)
 
 
 def main(argv=None):
@@ -185,6 +204,10 @@ def main(argv=None):
             input("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
         for stage in stages:
             run_stage(ctx, stage)
+        if ctx.grasped:
+            from .grasp import put_back
+            input("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします: ")
+            put_back(ctx)
         if moves:
             input("姿勢を保持しています。Enter で arm_sdk を手放します: ")
         return 0

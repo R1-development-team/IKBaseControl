@@ -32,7 +32,11 @@ detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の
 | `scripts/1_posture.py` | 腰を曲げる | あり |
 | `scripts/2_detect.py` | 箱を認識し、`runs/latest/detect.json` に保存 | なし |
 | `scripts/3_approach.py` | 箱の上面へパッドを下ろす（detect の結果を読む。腰が曲がっていなければ先に曲げる） | あり |
-| `scripts/4_grasp.py` 〜 `9_return.py` | 以降の工程（未実装のものは「未実装」と出る） | — |
+| `scripts/4_grasp.py` | 吸着 ON、5 秒待つ（approach がまだなら先に動かす） | あり |
+| `scripts/5_lift.py` | 5 cm 持上げ、吸着の成否を判定、失敗ならやり直す | あり |
+| `scripts/6_present.py` 〜 `9_return.py` | 以降の工程（未実装のものは「未実装」と出る） | — |
+
+箱を持ったまま工程が終わったときは、Enter で箱を元の高さに下ろして吸着を OFF にしてから、arm_sdk を手放す。
 
 前の工程の結果は `runs/latest/` から読む。指令しない工程は `rt/arm_sdk` に触れないので、`1_posture.py` が腰を保持している間に、別の端末で `2_detect.py` を動かせる。
 
