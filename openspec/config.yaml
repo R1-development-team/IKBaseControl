@@ -1,0 +1,34 @@
+schema: spec-driven
+
+context: |
+  Language: ja
+  All artifacts must be written in ja.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  Project: Unitree G1 EDU 29DoF（固定基部）で、左手先端の上面吸着グリッパーを IK で動かし、
+  机上の箱を持ち上げて頭部 RealSense に4側面を見せ、OCR して元に戻す。
+  Architecture: box_picking_R1 と同じ役割分担で controller / robot_io / perception / runtime に分ける。
+  必要なモジュールは box_picking_R1 からコピーして独立させ、box_picking_R1 には実行時に依存しない。
+  Motion: IK のみ。ACT は使わない。
+  Runtime: ROS 2 Foxy（Ubuntu 20.04、Python 3.8）と unitree_sdk2py。Python 3.8 で動く構文に留める。
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always include a "Non-goals" section
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

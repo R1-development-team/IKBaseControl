@@ -1,0 +1,52 @@
+## 1. 骨組みと移植
+
+- [ ] 1.1 `controller/`、`robot_io/`、`perception/`、`runtime/`、`config/` を作り、Python 3.8 で import できるようにする
+- [ ] 1.2 box_picking_R1 から必要なモジュールと G1 の URDF をコピーし、出典のコミットを各ファイルの先頭に書く（`cuboid_tracker` 203bceb/901bac8/393b70b、`desk` 076a4ab、ほか）
+- [ ] 1.3 `config/sequence.yaml` に design §11 の既定値を入れ、読み込み（`runtime/config.py`）を作る。`waist.pitch_deg` は 5〜10° 以外を拒否する
+
+## 2. posture（腰ピッチ）
+
+- [ ] 2.1 `robot_io/g1_arm.py` に腰ピッチの目標（速度上限、許容誤差）を追加し、腰 yaw・roll と右腕は固定のままにする
+- [ ] 2.2 `controller/waist.py` で、腰ピッチの目標と、URDF の可動範囲との余裕を求める
+- [ ] 2.3 `--check-ik --until posture` で目標と可動範囲を確認する
+- [ ] 2.4 実機: `--until posture` で腰が曲がり、止まることを確認する
+
+## 3. detect（箱と机の認識）
+
+- [ ] 3.1 実機の tf のフレーム名（`pelvis`、`torso_link`、カメラの光学座標系）と、腰の実際の角度が tf に反映されているかを確認する
+- [ ] 3.2 `perception` に RGB と depth を受けて箱と机を出すノード（または関数）を作り、runtime で tf を使って torso 座標に直す
+- [ ] 3.3 採用条件（安定、寸法、机との距離）、上面の選び方、箱座標の並べ直しを実装する
+- [ ] 3.4 実機: `--until detect` で、torso 座標の箱の姿勢と、AprilTag から求めた机の高さを表示する
+
+## 4. approach（IK で上面へ）
+
+- [ ] 4.1 `controller/pick.py` で、torso 座標の予備位置と接触位置の目標を作り、`T_pelvis0_torso` を掛けて `TopIK` で解く（鉛直は tf の `torso_link ← pelvis` で直す）
+- [ ] 4.2 ゴール判定（関節誤差と停止時間）を実装する
+- [ ] 4.3 `--check-ik --until approach` で IK が解けることを確認する
+- [ ] 4.4 実機: `--until approach` でパッドが上面に着くことを確認する
+
+## 5. grasp と lift（吸着、持上げ、リトライ）
+
+- [ ] 5.1 吸着 ON と 5 秒待ちを実装する
+- [ ] 5.2 5 cm 持ち上げ、`|Δp_ee_box|` による成功・失敗の判定を実装する
+- [ ] 5.3 失敗時のリトライ（OFF、予備位置、再認識、再アプローチ、上限回数）を実装する
+- [ ] 5.4 `--check-ik --until lift` を確認する
+- [ ] 5.5 実機: 成功と、わざと失敗させたときのリトライを確認する
+
+## 6. present（カメラの前へ）
+
+- [ ] 6.1 `controller/present.py` で、側面を正対させる提示姿勢の IK（`G1InspectionIK.present` と同じ形）と、面が見える4条件の計算を実装し、箱の4つの向き（k×90°）と 0.18〜0.26 m の距離から、4面すべてが条件を満たし 0.20 m にもっとも近いものを選ぶ
+- [ ] 6.2 `--check-ik --until present` を確認する
+- [ ] 6.3 実機: 側面が画像に収まって正対し、文字が読める大きさで写ることを画像で確認する
+
+## 7. inspect と ocr（4面の撮影と OCR）
+
+- [ ] 7.1 `QuarterTurnSpindle` をコピーし、保持の条件をポンプ ON の報告に置き換えて、90° 送り、停止待ち、撮影、`camera_from_box` の保存を実装する
+- [ ] 7.2 各面の OCR と、失敗時の記録を実装する（`runs/<timestamp>/result.json`）
+- [ ] 7.3 実機: `--until ocr` で4面の画像と結果ファイルを確認する
+
+## 8. return（箱を戻す）
+
+- [ ] 8.1 スピンドルを 360° まで送り、押し込み量を除いた置く高さへ下ろして吸着を解除し、退避する動作を実装する
+- [ ] 8.2 `--check-ik --until return` を確認する
+- [ ] 8.3 実機: 全工程を通しで動かす
