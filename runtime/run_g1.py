@@ -20,7 +20,7 @@ from robot_io.g1_upper import UpperBody
 from .config import DEFAULT, load
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
-IMPLEMENTED = ("posture", "detect")
+IMPLEMENTED = ("posture", "detect", "approach")
 MOTION = ("posture", "approach", "grasp", "lift", "present", "inspect", "return")  # rt/arm_sdk に指令する工程
 HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
 
@@ -40,7 +40,9 @@ class Context:
     def __init__(self, cfg, kin, bridge=None):
         self.cfg, self.kin, self.bridge = cfg, kin, bridge
         self._camera = self._frames = None
-        self.box = None  # detect の結果（BoxInTorso）
+        self.box_pelvis = None  # detect の結果 (T_pelvis_box, size)
+        self.approach = None  # approach の結果
+        self.posture_done = False
 
     def camera(self):
         if self._camera is None:
@@ -51,8 +53,14 @@ class Context:
     def frames(self):
         if self._frames is None:
             from .frames import FrameSource
-            self._frames = FrameSource(self.cfg["tf"], self.camera(), self.bridge)
+            camera = None if self.cfg["tf"]["source"] == "urdf" else self.camera()
+            self._frames = FrameSource(self.cfg["tf"], camera, self.bridge)
         return self._frames
+
+    def ensure_posture(self):
+        """指令する工程の前に、腰が posture の角度になっていなければ曲げる（単独実行のとき）。"""
+        if not self.posture_done:
+            run_posture(self)
 
     def close(self):
         if self._camera is not None:
@@ -72,10 +80,11 @@ def report_posture(check, waist_now):
 
 def check_ik(ctx, stages, offline):
     if offline:
-        waist, _ = home_state()
+        waist, arm = home_state()
         print("[check-ik] オフライン: %s の立ち姿勢を使う" % HOME.name)
     else:
-        waist = ctx.bridge.latest(timeout=2.).waist
+        sample = ctx.bridge.latest(timeout=2.)
+        waist, arm = sample.waist, sample.arm
     ok = True
     for stage in stages:
         if stage == "posture":
@@ -88,6 +97,9 @@ def check_ik(ctx, stages, offline):
             else:
                 from .detect import run_detect
                 run_detect(ctx)  # 認識だけで、指令は出さない
+        elif stage == "approach":
+            from .approach import check
+            ok &= check(ctx, waist, arm, offline)
         else:
             print("[%s] 未実装" % stage)
             ok = False
@@ -120,6 +132,7 @@ def run_posture(ctx):
             raise RuntimeError("腰ピッチが目標に入らない（誤差 %.2f°）" % math.degrees(error))
         time.sleep(.02)
     print("[posture] 完了: 腰ピッチ %.2f°" % math.degrees(bridge.latest().waist_pitch))
+    ctx.posture_done = True
 
 
 def run_stage(ctx, stage):
@@ -128,6 +141,9 @@ def run_stage(ctx, stage):
     elif stage == "detect":
         from .detect import run_detect
         run_detect(ctx)
+    elif stage == "approach":
+        from .approach import run_approach
+        run_approach(ctx)
 
 
 def main(argv=None):

@@ -21,3 +21,9 @@ class FrameSource:
         optical = c.get("camera_frame") or frame.frame_id
         return (self.camera.lookup(c["torso_frame"], optical, frame.stamp_ns),
                 self.camera.lookup(c["torso_frame"], c["pelvis_frame"], frame.stamp_ns))
+
+    def torso_from_pelvis_now(self):
+        """いまの torso ← pelvis（腰を動かす工程で、箱を torso 座標に直すのに使う）。"""
+        if self.urdf is not None:
+            return self.urdf.torso_from_pelvis(self.bridge.latest().waist)
+        return self.camera.lookup(self.cfg["torso_frame"], self.cfg["pelvis_frame"], 0)  # 0 は最新

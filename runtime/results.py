@@ -5,7 +5,6 @@ import time
 
 import numpy as np
 
-from controller.box_frame import BoxInTorso
 
 LATEST = Path(__file__).resolve().parents[1] / "runs/latest"
 
@@ -29,10 +28,14 @@ def load(stage, root=LATEST):
     return data
 
 
-def save_box(box, **extra):
-    return save("detect", dict(T_torso_box=box.T, size_m=box.size, desk_gap_m=box.desk_gap, **extra))
+def save_box(box, T_torso_pelvis, **extra):
+    """箱は pelvis（固定基部）座標でも保存する。後の工程で腰の角度が変わっていても使えるように。"""
+    T_pelvis_box = np.linalg.inv(T_torso_pelvis) @ box.T
+    return save("detect", dict(T_pelvis_box=T_pelvis_box, T_torso_box=box.T, T_torso_pelvis=T_torso_pelvis,
+                               size_m=box.size, desk_gap_m=box.desk_gap, **extra))
 
 
 def load_box():
+    """(T_pelvis_box, size_m) を返す。"""
     d = load("detect")
-    return BoxInTorso(np.array(d["T_torso_box"]), np.array(d["size_m"]), d["desk_gap_m"])
+    return np.array(d["T_pelvis_box"]), np.array(d["size_m"])

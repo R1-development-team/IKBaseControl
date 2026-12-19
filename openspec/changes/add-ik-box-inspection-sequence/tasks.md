@@ -22,9 +22,9 @@
 
 ## 4. approach（IK で上面へ）
 
-- [ ] 4.1 `controller/pick.py` で、torso 座標の予備位置と接触位置の目標を作り、`T_pelvis0_torso` を掛けて `TopIK` で解く（鉛直は tf の `torso_link ← pelvis` で直す）
-- [ ] 4.2 ゴール判定（関節誤差と停止時間）を実装する
-- [ ] 4.3 `--check-ik --until approach` で IK が解けることを確認する
+- [x] 4.1 `controller/pick.py` で、torso 座標の予備位置と接触位置の目標を作り、`T_pelvis0_torso` を掛けて `TopIK` で解く（鉛直は tf の `torso_link ← pelvis` で直す）
+- [x] 4.2 ゴール判定（関節誤差と停止時間）を実装する
+- [x] 4.3 `--check-ik --until approach` で IK が解けることを確認する（オフラインと偽の SDK で確認済み。実機の状態での確認は 4.4 の前に行う）
 - [ ] 4.4 実機: `--until approach` でパッドが上面に着くことを確認する
 
 ## 5. grasp と lift（吸着、持上げ、リトライ）
