@@ -9,6 +9,15 @@ Unitree G1 EDU 29DoF で、机上の箱を左手の上面吸着で持ち上げ�
 | `controller` | FK/IK、関節目標の計算 |
 | `runtime` | 工程の進行、設定（`config/sequence.yaml`）、CLI |
 
+## 環境構築
+
+実機（G1 の PC: Ubuntu 20.04 / Python 3.8）で、依存（ROS 2 Foxy、realsense2_camera、tesseract、Python のパッケージ、cyclonedds と unitree_sdk2py）を一括で入れる。何度実行してもよい。
+
+```bash
+bash scripts/setup.sh          # cyclonedds と unitree_sdk2_python は SRC_DIR（既定 ~/src）に置く
+source /opt/ros/foxy/setup.bash
+```
+
 ## 使い方
 
 工程は `posture → detect → approach → grasp → lift → present → inspect → ocr → return`。手前の工程から順に、IK を確認してから実機で動かす。
