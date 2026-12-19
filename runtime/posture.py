@@ -7,7 +7,9 @@
   そのときの腰の角度で止める（箱の形や大きさの前提で、見え方を判断しない）。
 - 曲げている間、IMU（pelvis）を見る。曲げ始める前からの roll / pitch の変化が `waist.max_tilt_change_deg`
   を超える、または角速度が `waist.max_gyro_rad_s` を超えたら、バランスが取れていないとして、
-  `waist.back_off_deg` だけ戻して止める。
+  `waist.back_off_deg` だけ戻して止める。探索中、上限での待機中、検出の直後、止まるまでの静定中のどこでも同じ。
+- IMU の値が届かない、または非有限（NaN など）のときも、判定できないのでバランスが取れないとみなす。
+  曲げ始める前の基準値が取れなければ、何も動かさずに止める。
 - 上限まで曲げても検出が動かない、またはバランスで止まったら、工程を止める（IK には進まない）。
 """
 import math
@@ -24,17 +26,37 @@ class Unbalanced(RuntimeError):
     pass
 
 
+def imu_error(sample):
+    """IMU の値が使えなければ理由、使えれば None。"""
+    rpy, gyro = getattr(sample, "imu_rpy", None), getattr(sample, "imu_gyro", None)
+    if rpy is None or gyro is None or len(rpy) < 2 or len(gyro) < 3:
+        return "IMU の値が届かない"
+    if not np.all(np.isfinite(np.asarray(rpy[:2], float))) or not np.all(np.isfinite(np.asarray(gyro[:3], float))):
+        return "IMU の値が非有限（rpy %s、角速度 %s）" % (tuple(rpy[:2]), tuple(gyro[:3]))
+    return None
+
+
 def imu_baseline(bridge, seconds=.5):
+    """曲げ始める前の roll / pitch の基準。1つでも使えない値があれば RuntimeError（何も動かしていない）。"""
     rpy, deadline = [], time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        rpy.append(bridge.latest().imu_rpy[:2])
+    while True:
+        sample = bridge.latest()
+        why = imu_error(sample)
+        if why:
+            raise RuntimeError("曲げ始める前の IMU の基準値が取れない（%s）。腰は動かさない" % why)
+        rpy.append(sample.imu_rpy[:2])
+        if time.monotonic() >= deadline:
+            break
         time.sleep(.01)
-    return np.median(np.asarray(rpy), axis=0)
+    return np.median(np.asarray(rpy, float), axis=0)
 
 
 def balance_error(sample, base, w):
-    tilt = np.degrees(np.max(np.abs(np.asarray(sample.imu_rpy[:2]) - base)))
-    gyro = float(np.linalg.norm(sample.imu_gyro))
+    why = imu_error(sample)
+    if why:
+        return why
+    tilt = np.degrees(np.max(np.abs(np.asarray(sample.imu_rpy[:2], float) - base)))
+    gyro = float(np.linalg.norm(np.asarray(sample.imu_gyro[:3], float)))
     if tilt > w["max_tilt_change_deg"]:
         return "IMU の傾きが %.1f° 変わった" % tilt
     if gyro > w["max_gyro_rad_s"]:
@@ -116,6 +138,9 @@ def run_posture(ctx):
             if why:
                 raise Unbalanced(why)
             if watch.update() >= w["detect_frames"]:
+                why = balance_error(bridge.latest(), base, w)  # 検出した直後
+                if why:
+                    raise Unbalanced(why)
                 break
             now = time.monotonic()
             if now - last_print > 1.:
@@ -125,12 +150,16 @@ def run_posture(ctx):
                 # 上限で止まってからも、少しの間だけ検出を待つ
                 hold = time.monotonic() + w["settle_s"] + 1.
                 while time.monotonic() < hold and watch.update() < w["detect_frames"]:
-                    pass
+                    why = balance_error(bridge.latest(), base, w)
+                    if why:
+                        raise Unbalanced(why)
                 if watch.streak >= w["detect_frames"]:
                     break
                 ctx.posture_done = True
                 raise RuntimeError("上限 %.1f° まで曲げても箱の検出が動かない（%s）。IK には進まない"
                                    % (math.degrees(top), watch.status))
+        pitch = bridge.latest().waist_pitch  # 検出が動いた角度で止める（止まるまでの間もバランスを見る）
+        bend_to(ctx, pitch, base)
     except Unbalanced as exc:
         now_pitch = bridge.latest().waist_pitch
         safe = max(sample.waist_pitch, now_pitch - back)  # 曲げ始める前の角度より戻さない
@@ -138,9 +167,7 @@ def run_posture(ctx):
               % (math.degrees(now_pitch), exc, math.degrees(safe)))
         bend_to(ctx, safe)
         ctx.posture_done = True
-        raise RuntimeError("バランスが取れない。IK には進まない")
-    pitch = bridge.latest().waist_pitch  # 検出が動いた角度で止める
-    bend_to(ctx, pitch, base)
+        raise RuntimeError("バランスが取れない（%s）。IK には進まない" % exc)
     ctx.posture_done = True
     ctx.posture_pitch = pitch
     print("[posture] 完了: 腰ピッチ %.2f°（箱の検出が %d 枚続いた: %s）"
