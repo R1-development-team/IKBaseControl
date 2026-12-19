@@ -34,7 +34,10 @@ def matrix(transform):
 
 
 class HeadCamera:
-    def __init__(self, camera_cfg, tf_cfg):
+    """node を渡すと、購読をそのノードに付ける（ノードを回すのは呼び出し側の executor）。
+    渡さなければ、自分でノードを作って別スレッドで回す（CLI から動かすとき）。"""
+
+    def __init__(self, camera_cfg, tf_cfg, node=None):
         import rclpy
         from rclpy.executors import SingleThreadedExecutor
         from rclpy.qos import qos_profile_sensor_data
@@ -42,10 +45,13 @@ class HeadCamera:
         from sensor_msgs.msg import CameraInfo, Image
         import tf2_ros
 
-        if not rclpy.ok():
-            rclpy.init(args=[])
         self.tf_cfg = tf_cfg
-        self.node = rclpy.create_node("ikbase_head_camera")
+        self._own = node is None
+        if self._own:
+            if not rclpy.ok():
+                rclpy.init(args=[])
+            node = rclpy.create_node("ikbase_head_camera")
+        self.node = node
         self.tf = tf2_ros.Buffer()
         self._listener = tf2_ros.TransformListener(self.tf, self.node)
         subs = [Subscriber(self.node, Image, camera_cfg["rgb_topic"], qos_profile=qos_profile_sensor_data),
@@ -55,9 +61,12 @@ class HeadCamera:
         self._sync.registerCallback(self._receive)
         self._cv, self._frame, self._returned = Condition(), None, None
         self.error = None
-        self._executor = SingleThreadedExecutor()
-        self._executor.add_node(self.node)
-        Thread(target=self._executor.spin, daemon=True).start()
+        self._subs = subs
+        self._executor = None
+        if self._own:
+            self._executor = SingleThreadedExecutor()
+            self._executor.add_node(self.node)
+            Thread(target=self._executor.spin, daemon=True).start()
 
     def _receive(self, rgb, depth, info):
         try:
@@ -90,5 +99,14 @@ class HeadCamera:
         return self.tf.all_frames_as_string()
 
     def close(self):
-        self._executor.shutdown()
-        self.node.destroy_node()
+        if self._own:
+            self._executor.shutdown()
+            self.node.destroy_node()
+            return
+        # 呼び出し側のノードは残し、この工程で付けた購読だけを外す
+        for s in self._subs:
+            self.node.destroy_subscription(s.sub)
+        for name in ("tf_sub", "tf_static_sub"):
+            sub = getattr(self._listener, name, None)
+            if sub is not None:
+                self.node.destroy_subscription(sub)

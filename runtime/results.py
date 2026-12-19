@@ -4,9 +4,10 @@ from pathlib import Path
 import time
 
 import numpy as np
+from ik_base_control.paths import runs
 
 
-LATEST = Path(__file__).resolve().parents[1] / "runs/latest"
+LATEST = runs() / "latest"
 
 
 def save(stage, data, root=LATEST):

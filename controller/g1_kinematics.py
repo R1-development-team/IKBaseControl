@@ -9,8 +9,9 @@ from xml.etree import ElementTree
 import numpy as np
 
 from .kinematics import ArmKinematics
+from ik_base_control.paths import share
 
-URDF = Path(__file__).resolve().parents[1] / "assets/g1/G1_EDU_29DOF_NIDEC_V2_Ejector_B.urdf"
+URDF = share() / "assets/g1/G1_EDU_29DOF_NIDEC_V2_Ejector_B.urdf"
 WAIST_NAMES = ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")
 ARM_NAMES = ("left_shoulder_pitch_joint", "left_shoulder_roll_joint", "left_shoulder_yaw_joint",
              "left_elbow_joint", "left_wrist_roll_joint", "left_wrist_pitch_joint", "left_wrist_yaw_joint")

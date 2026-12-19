@@ -6,8 +6,9 @@ from pathlib import Path
 import yaml
 
 from robot_io.g1_upper import G1Control
+from ik_base_control.paths import share
 
-DEFAULT = Path(__file__).resolve().parents[1] / "config/sequence.yaml"
+DEFAULT = share() / "config/sequence.yaml"
 PITCH_RANGE_DEG = (5.0, 10.0)
 
 

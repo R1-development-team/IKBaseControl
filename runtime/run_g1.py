@@ -20,11 +20,12 @@ from controller.waist import Settle, plan_posture
 from robot_io.g1_bridge import G1Bridge, open_sdk
 from robot_io.g1_upper import UpperBody
 from .config import DEFAULT, load
+from ik_base_control.paths import share
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
 IMPLEMENTED = STAGES
 MOTION = ("posture", "approach", "grasp", "lift", "present", "inspect", "return")  # rt/arm_sdk に指令する工程
-HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
+HOME = share() / "assets/g1/g1_home.json"
 
 
 def stages_until(stage):
@@ -39,8 +40,11 @@ def home_state():
 class Context:
     """工程の間で受け渡すもの。カメラと tf は使うときに開く。"""
 
-    def __init__(self, cfg, kin, bridge=None):
+    def __init__(self, cfg, kin, bridge=None, confirm=None, ros_node=None):
         self.cfg, self.kin, self.bridge = cfg, kin, bridge
+        # 操作者の確認（Enter）。ROS 2 ノードから動かすときは、ノードのサービスで答える
+        self.confirm = confirm or input
+        self.ros_node = ros_node  # ROS 2 ノードから動かすとき、カメラと tf の購読をそのノードに付ける
         self._camera = self._frames = None
         self.box_pelvis = None  # detect の結果 (T_pelvis_box, size)
         self.approach = None  # approach の結果
@@ -60,7 +64,7 @@ class Context:
     def camera(self):
         if self._camera is None:
             from .ros_camera import HeadCamera
-            self._camera = HeadCamera(self.cfg["camera"], self.cfg["tf"])
+            self._camera = HeadCamera(self.cfg["camera"], self.cfg["tf"], node=self.ros_node)
         return self._camera
 
     def frames(self):
@@ -192,7 +196,7 @@ def run_stage(ctx, stage):
         run_return(ctx)
 
 
-def main(argv=None):
+def main(argv=None, confirm=None, ros_node=None):
     p = argparse.ArgumentParser()
     p.add_argument("--config", default=str(DEFAULT))
     which = p.add_mutually_exclusive_group(required=True)
@@ -208,7 +212,7 @@ def main(argv=None):
 
     stages = (a.only,) if a.only else stages_until(a.until)
     if a.check_ik:
-        ctx = Context(cfg, kin, None if a.offline else G1Bridge(sdk()).connect())
+        ctx = Context(cfg, kin, None if a.offline else G1Bridge(sdk()).connect(), confirm, ros_node)
         ctx.dummy = a.dummy_box
         try:
             return 0 if check_ik(ctx, stages, a.offline) else 1
@@ -229,7 +233,7 @@ def main(argv=None):
     if moves:  # 動かない工程だけなら arm_sdk には触れない（読み取り専用）
         lo, hi = kin.arm_bounds
         body = UpperBody(cfg.control, (tuple(lo), tuple(hi)), tuple(kin.waist_bounds[:, 2]))
-    ctx = Context(cfg, kin, G1Bridge(sdk(), body).connect())
+    ctx = Context(cfg, kin, G1Bridge(sdk(), body).connect(), confirm, ros_node)
     ctx.dummy = a.dummy_box
     if ctx.dummy:
         print("ダミーの箱で試す（箱は置かなくてよい。手は dummy_box の位置へ実際に動く）")
@@ -237,12 +241,12 @@ def main(argv=None):
         ctx.bridge.latest(timeout=2.)
         if moves:
             warmup(ctx, stages)
-            input("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
+            ctx.confirm("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
         for stage in stages:
             run_stage(ctx, stage)
         if ctx.grasped:
             from .grasp import put_back
-            input("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします: ")
+            ctx.confirm("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします: ")
             from .finish import home_spindle
             home_spindle(ctx)
             if ctx.present is not None:
@@ -252,7 +256,7 @@ def main(argv=None):
             from .finish import retreat
             retreat(ctx)  # 予備位置のまま arm_sdk を手放すと、腕が箱の近くを通って戻るため
         if moves:
-            input("姿勢を保持しています。Enter で arm_sdk を手放します: ")
+            ctx.confirm("姿勢を保持しています。Enter で arm_sdk を手放します: ")
         return 0
     except KeyboardInterrupt:
         print("\n中止")
@@ -273,7 +277,7 @@ def put_back_after_error(ctx):
     from .grasp import put_back
     from .present import back_from_present
     try:
-        input("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします（Ctrl-C で吸着したまま止める）: ")
+        ctx.confirm("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします（Ctrl-C で吸着したまま止める）: ")
         home_spindle(ctx)
         if ctx.present is not None:
             back_from_present(ctx)

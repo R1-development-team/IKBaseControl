@@ -8,8 +8,9 @@ import numpy as np
 import yaml
 
 from .camera_tracker import CameraTracker
+from ik_base_control.paths import share
 
-CONFIG = Path(__file__).resolve().parents[1] / "config/perception.yaml"
+CONFIG = share() / "config/perception.yaml"
 
 
 def load_estimator(path=CONFIG):

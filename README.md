@@ -59,6 +59,37 @@ python scripts/test_dummy_grasp.py --until return         # 提示・4面の撮�
 
 `--until` の工程まで動かすと、姿勢を保持したまま止まる。Enter で `arm_sdk` を徐々に手放す。外部の非常停止を手元に置いて実行すること。
 
+## ROS 2（Foxy）のパッケージとして動かす
+
+このリポジトリは ament_python のパッケージ `ik_base_control` でもある。シーケンスを1つのノード（`sequence_node`）から動かす。ロボットへの指令と状態の受信は、これまでどおり unitree_sdk2py の DDS（`rt/arm_sdk`、`rt/lowstate`）で行い、カメラと tf の購読をこのノードに付ける。
+
+```bash
+cd ~/ros2_ws/src && git clone -b ros2-foxy git@github.com:R1-development-team/IKBaseControl.git
+cd ~/ros2_ws && rosdep install --from-paths src -y --ignore-src
+pip3 install unitree_sdk2py           # rosdep にないので pip で（実機の環境に入っていればよい）
+colcon build --symlink-install --packages-select ik_base_control && source install/setup.bash
+
+ros2 launch ik_base_control sequence.launch.py                          # 起動して command を待つ
+ros2 launch ik_base_control sequence.launch.py run:="until approach"     # 起動してすぐ動かす
+ros2 launch ik_base_control sequence.launch.py dummy_box:=true run:="until lift"
+```
+
+| 名前 | 型 | 役割 |
+|---|---|---|
+| `/ik_base_control/command` | std_msgs/String（購読） | 動かす工程。`until approach`、`only lift`、`check until return`、`until lift dummy`（`check` = `--check-ik`、`offline` = `--offline`、`dummy` = `--dummy-box`） |
+| `/ik_base_control/status` | std_msgs/String（配信） | JSON。`state` は idle / running / waiting / done / failed。waiting のとき `prompt` に確認の文 |
+| `/ik_base_control/continue` | std_srvs/Trigger | 確認に「はい」（CLI の Enter） |
+| `/ik_base_control/cancel` | std_srvs/Trigger | 確認に「いいえ」（CLI の Ctrl-C。開始前なら中止、箱を持って止まったときは吸着したまま止める） |
+
+```bash
+ros2 topic pub --once /ik_base_control/command std_msgs/String "data: 'until approach'"
+ros2 topic echo /ik_base_control/status
+ros2 service call /ik_base_control/continue std_srvs/srv/Trigger   # 非常停止を手元に置いてから
+```
+
+CLI も `ros2 run ik_base_control run_g1 --until approach` で使える（引数は `python -m runtime.run_g1` と同じ）。
+設定とアセットは、`--symlink-install` ならリポジトリの中、そうでなければ `share/ik_base_control` を使う。実行結果は `--symlink-install` ならリポジトリの `runs/`、そうでなければ `~/.ros/ik_base_control/runs/`（環境変数 `IKBC_RUNS_DIR` で変えられる）。
+
 ## 試験
 
 ```bash
