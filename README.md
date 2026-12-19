@@ -1,0 +1,29 @@
+# IKBaseControl
+
+Unitree G1 EDU 29DoF で、机上の箱を左手の上面吸着で持ち上げ、頭部 RealSense に4側面を見せて OCR し、元に戻すシーケンス。IK のみで動かす。仕様は `openspec/changes/add-ik-box-inspection-sequence/`。
+
+| 層 | 役割 |
+|---|---|
+| `robot_io` | `rt/lowstate` の受信と `rt/arm_sdk` への指令（左腕7軸と腰ピッチ） |
+| `perception` | カメラ画像から箱と机を認識する |
+| `controller` | FK/IK、関節目標の計算 |
+| `runtime` | 工程の進行、設定（`config/sequence.yaml`）、CLI |
+
+## 使い方
+
+工程は `posture → detect → approach → grasp → lift → present → inspect → ocr → return`。手前の工程から順に、IK を確認してから実機で動かす。
+
+```bash
+python -m runtime.run_g1 --check-ik --offline --until posture   # DDS につながず、立ち姿勢の記録で確認
+python -m runtime.run_g1 --check-ik --until posture             # 実機の状態を読むだけ（指令しない）
+python -m runtime.run_g1 --until posture                        # 実機で腰を曲げて保持
+```
+
+`--until` の工程まで動かすと、姿勢を保持したまま止まる。Enter で `arm_sdk` を徐々に手放す。外部の非常停止を手元に置いて実行すること。
+
+## 試験
+
+```bash
+python3.8 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest -q tests
+```

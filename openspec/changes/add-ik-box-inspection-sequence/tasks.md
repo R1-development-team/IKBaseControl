@@ -1,14 +1,14 @@
 ## 1. 骨組みと移植
 
-- [ ] 1.1 `controller/`、`robot_io/`、`perception/`、`runtime/`、`config/` を作り、Python 3.8 で import できるようにする
-- [ ] 1.2 box_picking_R1 から必要なモジュールと G1 の URDF をコピーし、出典のコミットを各ファイルの先頭に書く（`cuboid_tracker` 203bceb/901bac8/393b70b、`desk` 076a4ab、ほか）
-- [ ] 1.3 `config/sequence.yaml` に design §11 の既定値を入れ、読み込み（`runtime/config.py`）を作る。`waist.pitch_deg` は 5〜10° 以外を拒否する
+- [x] 1.1 `controller/`、`robot_io/`、`perception/`、`runtime/`、`config/` を作り、Python 3.8 で import できるようにする
+- [x] 1.2 box_picking_R1 から G1 の URDF、`kinematics.py`、`top_ik.py` をコピーし、出典のコミットを各ファイルの先頭に書く（perception、吸着ハンド、スピンドルは、使う工程で取り込む）
+- [x] 1.3 `config/sequence.yaml` に design §11 の既定値を入れ、読み込み（`runtime/config.py`）を作る。`waist.pitch_deg` は 5〜10° 以外を拒否する
 
 ## 2. posture（腰ピッチ）
 
-- [ ] 2.1 `robot_io/g1_arm.py` に腰ピッチの目標（速度上限、許容誤差）を追加し、腰 yaw・roll と右腕は固定のままにする
-- [ ] 2.2 `controller/waist.py` で、腰ピッチの目標と、URDF の可動範囲との余裕を求める
-- [ ] 2.3 `--check-ik --until posture` で目標と可動範囲を確認する
+- [x] 2.1 `robot_io/g1_upper.py`（box_picking_R1 の `g1_arm.py` を元にする）に腰ピッチの目標（速度上限、許容誤差）を追加し、腰 yaw・roll と右腕は固定のままにする
+- [x] 2.2 `controller/waist.py` で、腰ピッチの目標と、URDF の可動範囲との余裕を求める
+- [x] 2.3 `--check-ik --until posture` で目標と可動範囲を確認する（`--offline` で立ち姿勢の記録から確認済み。実機の状態での確認は 2.4 の前に行う）
 - [ ] 2.4 実機: `--until posture` で腰が曲がり、止まることを確認する
 
 ## 3. detect（箱と机の認識）

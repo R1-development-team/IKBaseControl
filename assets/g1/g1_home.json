@@ -1,0 +1,31 @@
+{
+  "name": "HOME",
+  "robot": "unitree-g1-nx",
+  "captured_utc": "2026-12-19T11:01:14.340841+00:00",
+  "source": "rt/lowstate",
+  "reference_only": true,
+  "description": "Standing upper-body reference. No leg targets. Independent of ACT policy start.",
+  "joint_positions_rad": {
+    "waist_yaw_joint": -0.004472893197089434,
+    "waist_roll_joint": -0.02048354782164097,
+    "waist_pitch_joint": -0.03249591961503029,
+    "left_shoulder_pitch_joint": 0.2938651740550995,
+    "left_shoulder_roll_joint": 0.21143768727779388,
+    "left_shoulder_yaw_joint": -0.02925349399447441,
+    "left_elbow_joint": 0.9901247024536133,
+    "left_wrist_roll_joint": 0.1664489060640335,
+    "left_wrist_pitch_joint": 0.09021724760532379,
+    "left_wrist_yaw_joint": -0.09087637811899185,
+    "right_shoulder_pitch_joint": 0.28965872526168823,
+    "right_shoulder_roll_joint": -0.22230738401412964,
+    "right_shoulder_yaw_joint": 0.034874096512794495,
+    "right_elbow_joint": 0.9791471362113953,
+    "right_wrist_roll_joint": -0.1297052651643753,
+    "right_wrist_pitch_joint": 0.02105628326535225,
+    "right_wrist_yaw_joint": 0.007933557033538818
+  },
+  "samples": 341,
+  "duration_s": 1.994749288,
+  "max_joint_span_rad": 0.00022720545530319214,
+  "mode_machine": 5
+}

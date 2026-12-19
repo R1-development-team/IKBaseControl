@@ -1,0 +1,58 @@
+# IK による箱検査シーケンスの設定。角度は deg、長さは m、時間は s。
+# 値は design.md §11 の既定値。現場で調整する。
+robot:
+  interface: eth0        # G1 につながる NIC
+  domain: 0
+  mode_machine: 5        # 起動時に実機の値と照合する
+
+arm:                     # 左腕
+  kp: 60.0
+  kd: 1.5
+  max_speed_rad_s: 0.2
+
+waist:
+  pitch_deg: 7.0         # 前に曲げる角度（関節角の絶対値）。5〜10 以外は拒否
+  kp: 60.0
+  kd: 1.5
+  max_speed_deg_s: 3.0
+  tolerance_deg: 0.5
+  settle_s: 1.0
+  timeout_s: 15.0
+
+perception:
+  stable_frames: 5
+  stable_tol_m: 0.005
+  size_tol_m: 0.008
+  desk_tol_m: 0.015
+
+pick:
+  pre_height_m: 0.05
+  press_m: 0.005
+  suction_wait_s: 5.0
+  lift_m: 0.05
+  fail_ratio: 0.5
+  max_retries: 3
+  observe_s: 1.0
+
+ik:
+  max_residual_m: 0.005
+  max_tilt_deg: 10.0
+  joint_tol_rad: 0.02
+  settle_s: 0.5
+
+present:
+  face_distance_m: 0.20
+  face_distance_range_m: [0.18, 0.26]
+  max_incidence_deg: 20.0
+  margin_px: 20
+  min_face_px: 200
+
+spin:
+  drive_pct: 10
+  brake_lead_deg: 2.0
+  timeout_s: 3.0
+  settle_s: 0.5
+
+place:
+  clearance_m: 0.003
+  release_wait_s: 1.0
