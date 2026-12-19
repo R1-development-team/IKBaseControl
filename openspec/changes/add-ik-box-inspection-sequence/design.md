@@ -151,6 +151,9 @@
 - `scripts/1_posture.py` 〜 `scripts/9_return.py`: 各工程を単独で動かす（`run_g1 --only <stage>` と同じ）。結果は `runs/latest/<stage>.json` に保存し、次の工程を単独で動かすときはそこから読む（例: approach は detect の箱の姿勢を読む）。指令しない工程（detect、ocr）は `rt/arm_sdk` に触れないので、posture のスクリプトが腰を保持している間に、別の端末で動かせる。
 - 運用の手順: `posture` を確認して実機で動かす → `detect` → `approach` の IK を確認して動かす → … と一工程ずつ進める。全工程をまとめて確認してから動かすことはしない。
 
+- ダミーの箱（`--dummy-box`、`scripts/test_dummy_grasp.py`）: 箱を置かずに、実機で同じ動作を確かめる。`dummy_box`（pelvis 座標の中心、yaw、寸法）を仮想の箱とし、detect はカメラを使わずにこれを採用する（机は箱の底面にあるとみなす）。posture は検出を待たずに `waist.pitch_deg` まで曲げて止める（バランスの判定は同じ）。lift の判定は、箱が手と一緒に動いたとみなす。それ以外（approach の計画と干渉の確認、吸着、持上げ、提示、スピンドル、返却）は同じに動く。
+- 計画のプロセスは spawn で起こすので、`scripts/` の各スクリプトは `if __name__ == "__main__":` の中で `main` を呼ぶ（子プロセスがスクリプトを読み直しても動かないように）。
+
 ### 11. 設定値（config/sequence.yaml の既定値）
 
 | キー | 既定値 | 用途 |

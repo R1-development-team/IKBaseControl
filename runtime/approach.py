@@ -14,6 +14,9 @@ DEFAULT_BOX = (.30, .04, -.16 + .0625)  # オフラインで detect の結果が
 def box_pelvis(ctx, allow_default=False):
     if getattr(ctx, "box_pelvis", None) is not None:
         return ctx.box_pelvis
+    if getattr(ctx, "dummy", False):
+        from .dummy import dummy_box_pelvis
+        return dummy_box_pelvis(ctx.cfg)
     try:
         return results.load_box()
     except RuntimeError:
@@ -27,6 +30,8 @@ def box_pelvis(ctx, allow_default=False):
 
 def desk_tags(ctx, T_torso_pelvis):
     """机の AprilTag の中心（torso 座標）。detect の結果がなければ空（箱の周りだけを机とみなす）。"""
+    if getattr(ctx, "dummy", False):
+        return []
     tags = getattr(ctx, "desk_tags_pelvis", None)
     if tags is None:
         tags = results.load_desk_tags()

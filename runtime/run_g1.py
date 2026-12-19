@@ -45,6 +45,7 @@ class Context:
         self.box_pelvis = None  # detect の結果 (T_pelvis_box, size)
         self.approach = None  # approach の結果
         self.posture_done = False
+        self.dummy = False  # --dummy-box: 箱を置かずに、仮想の箱で同じ動作をする
         self.grasped = False
         self.lift = None
         self.present = None
@@ -197,6 +198,8 @@ def main(argv=None):
     which.add_argument("--only", choices=STAGES, help="この工程だけ（前の工程の結果は runs/latest/ から読む）")
     p.add_argument("--check-ik", action="store_true", help="実機を動かさず IK と可動範囲だけ確認する")
     p.add_argument("--offline", action="store_true", help="--check-ik で DDS にもカメラにもつながない")
+    p.add_argument("--dummy-box", action="store_true",
+                   help="箱を置かずに試す: config の dummy_box を仮想の箱として、同じ動作をする")
     a = p.parse_args(argv)
     cfg, kin = load(a.config), G1Kinematics()
     sdk = lambda: open_sdk(cfg["robot"]["interface"], cfg["robot"]["domain"])
@@ -204,6 +207,7 @@ def main(argv=None):
     stages = (a.only,) if a.only else stages_until(a.until)
     if a.check_ik:
         ctx = Context(cfg, kin, None if a.offline else G1Bridge(sdk()).connect())
+        ctx.dummy = a.dummy_box
         try:
             return 0 if check_ik(ctx, stages, a.offline) else 1
         except Exception as exc:
@@ -224,6 +228,9 @@ def main(argv=None):
         lo, hi = kin.arm_bounds
         body = UpperBody(cfg.control, (tuple(lo), tuple(hi)), tuple(kin.waist_bounds[:, 2]))
     ctx = Context(cfg, kin, G1Bridge(sdk(), body).connect())
+    ctx.dummy = a.dummy_box
+    if ctx.dummy:
+        print("ダミーの箱で試す（箱は置かなくてよい。手は dummy_box の位置へ実際に動く）")
     try:
         ctx.bridge.latest(timeout=2.)
         if moves:

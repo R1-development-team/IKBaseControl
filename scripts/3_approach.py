@@ -10,4 +10,5 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from runtime.run_g1 import main  # noqa: E402
 
-sys.exit(main(["--only", "approach"] + sys.argv[1:]))
+if __name__ == "__main__":  # 計画のプロセス（spawn）がこのファイルを読み直しても動かないように
+    sys.exit(main(["--only", "approach"] + sys.argv[1:]))

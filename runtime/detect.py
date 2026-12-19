@@ -17,6 +17,9 @@ def desk_height(view, T_torso_optical, up):
 
 
 def run_detect(ctx):
+    if getattr(ctx, "dummy", False):
+        from .dummy import run_dummy_detect
+        return run_dummy_detect(ctx)
     cfg = ctx.cfg["perception"]
     camera, frames = ctx.camera(), ctx.frames()
     detector = BoxDetector()
@@ -66,6 +69,10 @@ def run_detect(ctx):
 
 def observe_boxes(ctx, duration_s):
     """duration_s の間、箱を認識し続けて torso 座標の BoxInTorso の列を返す（採用の条件は見ない）。"""
+    if getattr(ctx, "dummy", False):
+        from .dummy import dummy_observe
+        print("[lift] ダミーの箱: 箱は手と一緒に動いたとみなす")
+        return dummy_observe(ctx)
     camera, frames = ctx.camera(), ctx.frames()
     detector = BoxDetector()
     height = ctx.cfg["perception"]["box_size_m"][2]

@@ -139,6 +139,11 @@
 - **THEN** その工程だけを実行し、結果を `runs/latest/<stage>.json` に保存する
 - **AND** 前の工程の結果が必要なら `runs/latest/` から読む。`rt/arm_sdk` に指令しない工程（detect、ocr）は、指令の接続を開かない
 
+#### Scenario: ダミーの箱で試す
+- **WHEN** `--dummy-box`（`scripts/test_dummy_grasp.py`）で動かす
+- **THEN** 箱を置かずに、`dummy_box` の仮想の箱を detect の結果として使い、posture は検出を待たずに `waist.pitch_deg` まで曲げて止める
+- **AND** approach、吸着、持上げ（判定は箱が手と一緒に動いたとみなす）、以降の工程は、箱があるときと同じ動作をする
+
 #### Scenario: IK だけを確認する
 - **WHEN** `--check-ik --until <stage>` を指定して実行する
 - **THEN** `rt/arm_sdk` に指令を出さず、指定した工程までの IK 目標それぞれについて、解けたか、残差、関節の可動範囲との余裕を表示する

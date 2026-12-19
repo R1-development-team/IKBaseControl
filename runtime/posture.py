@@ -90,7 +90,8 @@ def run_posture(ctx):
         report_posture(check, sample.waist)
         if not check.ok:
             raise RuntimeError(check.reason)
-    watch = DetectorWatch(ctx)  # カメラの購読を先に開く
+    dummy = getattr(ctx, "dummy", False)
+    watch = None if dummy else DetectorWatch(ctx)  # カメラの購読を先に開く
     bridge.acquire()
     deadline = time.monotonic() + UpperBody.RAMP_NS / 1e9 + 1.
     while not bridge.ready:  # 計測値のまま重みを上げる
@@ -101,6 +102,10 @@ def run_posture(ctx):
     back = math.radians(w["back_off_deg"])
     try:
         bend_to(ctx, start, base)
+        if dummy:  # 箱がないので検出は動かない。曲げ始める角度で止める
+            ctx.posture_done, ctx.posture_pitch = True, start
+            print("[posture] ダミーの箱: 検出を待たずに %.2f° で止める" % math.degrees(bridge.latest().waist_pitch))
+            return
         print("[posture] %.1f° から %.1f°/s でゆっくり曲げながら、箱の検出を回す"
               % (math.degrees(start), w["search_speed_deg_s"]))
         speed, t0, last_print = math.radians(w["search_speed_deg_s"]), time.monotonic(), 0.
@@ -133,7 +138,7 @@ def run_posture(ctx):
               % (math.degrees(now_pitch), exc, math.degrees(safe)))
         bend_to(ctx, safe)
         ctx.posture_done = True
-        raise RuntimeError("バランスが取れる範囲で箱の検出が動かない。IK には進まない")
+        raise RuntimeError("バランスが取れない。IK には進まない")
     pitch = bridge.latest().waist_pitch  # 検出が動いた角度で止める
     bend_to(ctx, pitch, base)
     ctx.posture_done = True

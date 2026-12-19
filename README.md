@@ -39,6 +39,18 @@ detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の
 | `scripts/8_ocr.py` | 撮った面を OCR し、`runs/<日時>/result.json` に書く（読めない面は理由付きで failed） | なし |
 | `scripts/9_return.py` | スピンドルを元の向きに戻し、箱を元の位置に下ろして吸着を OFF、approach の経路を逆にたどって開始姿勢へ | あり |
 
+### ダミーの箱で試す（箱を置かない実機試験）
+
+`scripts/test_dummy_grasp.py` は、箱を置かずに、`config/sequence.yaml` の `dummy_box`（pelvis 座標の仮想の箱）をつかみにいく。腰を `waist.pitch_deg` まで曲げ（検出は待たない）、ダミーの箱の上面へ approach、吸着 ON、持上げまで実際と同じに動き、持上げの判定は「箱が手と一緒に動いた」とみなす。最後は Enter で置く高さへ下ろし、吸着 OFF、approach の経路を逆にたどって戻る。机はダミーの箱の底面にあるとみなすので、実際の机の上で試すときは底面の高さを机の面に合わせる。
+
+```bash
+python scripts/test_dummy_grasp.py --check-ik --offline   # IK と干渉だけ確認
+python scripts/test_dummy_grasp.py                        # 実機: posture → approach → grasp → lift → 戻す
+python scripts/test_dummy_grasp.py --until return         # 提示・4面の撮影・返却まで（OCR は箱がないので failed になる）
+```
+
+どの工程のスクリプトにも `--dummy-box` を付けられる（`run_g1 --dummy-box`）。
+
 箱を持ったまま工程が終わったとき、または途中で止まったとき（例: 持ち上げた後に箱が見えない）は、Enter で箱を元の高さに下ろして吸着を OFF にし、approach の経路を逆にたどってから、arm_sdk を手放す。下ろせないときや Ctrl-C のときは、箱を落とさないよう吸着を ON のまま終わる。
 
 腕の経路は1本の軌道として（点ごとに止まらずに）たどる。重い計画（approach の経路と干渉の確認、提示の IK）は別プロセスで解く（同じプロセスで解くと `rt/lowstate` の受信が止まり、ブリッジが止まるため）。approach の計画は 4 コアで 10〜20 秒ほどかかる（コア数 − 1 のプロセスで候補を並列に解く）。

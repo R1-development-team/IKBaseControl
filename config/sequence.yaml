@@ -25,6 +25,11 @@ waist:
   settle_s: 1.0
   timeout_s: 15.0
 
+dummy_box:               # --dummy-box のときの仮想の箱（pelvis 座標）。机は箱の底面にあるとみなす
+  center_pelvis_m: [0.30, 0.04, -0.0975]
+  yaw_deg: 0.0
+  size_m: [0.125, 0.125, 0.125]
+
 hand:                    # 左手の吸着ハンド（ESP32、suction_hand_esp32 5d37634）
   port: /dev/left_hand
   encoder_sign: 1        # スピンドルの正方向に合わせて実機で確認
