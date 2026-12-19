@@ -31,11 +31,21 @@ def load(stage, root=LATEST):
 def save_box(box, T_torso_pelvis, **extra):
     """箱は pelvis（固定基部）座標でも保存する。後の工程で腰の角度が変わっていても使えるように。"""
     T_pelvis_box = np.linalg.inv(T_torso_pelvis) @ box.T
+    R, t = np.linalg.inv(T_torso_pelvis)[:3, :3], np.linalg.inv(T_torso_pelvis)[:3, 3]
+    tags = [R @ np.asarray(p) + t for p in getattr(box, "desk_tags", ())]
     return save("detect", dict(T_pelvis_box=T_pelvis_box, T_torso_box=box.T, T_torso_pelvis=T_torso_pelvis,
-                               size_m=box.size, desk_gap_m=box.desk_gap, **extra))
+                               size_m=box.size, desk_gap_m=box.desk_gap, desk_tags_pelvis=tags, **extra))
 
 
 def load_box():
     """(T_pelvis_box, size_m) を返す。"""
     d = load("detect")
     return np.array(d["T_pelvis_box"]), np.array(d["size_m"])
+
+
+def load_desk_tags():
+    """机の AprilTag の中心（pelvis 座標、m）の列。記録がなければ空。"""
+    try:
+        return [np.asarray(p, float) for p in load("detect").get("desk_tags_pelvis", [])]
+    except RuntimeError:
+        return []

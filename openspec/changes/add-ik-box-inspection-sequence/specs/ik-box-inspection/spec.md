@@ -9,15 +9,23 @@
 - **AND** `controller` と `perception` は互いを import しない
 
 ### Requirement: Waist-pitch initial posture
-システムは作業の開始前に、`rt/arm_sdk` で `waist_pitch_joint` を YAML の `waist.pitch_deg` まで前に曲げ、作業中その角度を保たなければならない (SHALL)。
+システムは作業の開始前に、`rt/arm_sdk` で `waist_pitch_joint` を `waist.pitch_deg` から少しずつ前に曲げ、頭のカメラの FOV に箱が収まった角度で止め、作業中その角度を保たなければならない (SHALL)。曲げるのは `waist.max_pitch_deg`（上限 10°）まで、かつバランスが取れている範囲でなければならない (SHALL)。
 
-#### Scenario: 設定した角度に曲げる
-- **WHEN** `waist.pitch_deg` が 5〜10° の範囲にあり、機体の状態が新しい
-- **THEN** 腰ピッチを速度上限内で目標へ動かし、腰 yaw と roll、右腕は計測値のまま固定する
-- **AND** 目標の ±`waist.tolerance_deg` に `waist.settle_s` の間とどまったら、初期姿勢の完了とする
+#### Scenario: 箱が FOV に入るまで曲げる
+- **WHEN** `waist.pitch_deg` と `waist.max_pitch_deg` が 5〜10° の範囲にあり、機体の状態が新しい
+- **THEN** 腰ピッチを `waist.step_deg` ずつ速度上限内で曲げ、腰 yaw と roll、右腕は計測値のまま固定する
+- **AND** 各角度で ±`waist.tolerance_deg` に `waist.settle_s` の間とどまった後、箱の8隅が画像の縁から `waist.fov_margin_px` 以上内側に `waist.look_frames` 枚続けて写ったら、その角度を初期姿勢とする
+
+#### Scenario: 上限まで曲げても箱が FOV に入らない
+- **WHEN** `waist.max_pitch_deg` まで曲げても、箱が FOV に収まらない
+- **THEN** その角度で腰を保持したまま工程を止め、IK には進まない
+
+#### Scenario: バランスが取れない
+- **WHEN** 曲げている間または箱を探している間に、IMU の roll / pitch が曲げ始める前から `waist.max_tilt_change_deg` を超えて変わる、または角速度が `waist.max_gyro_rad_s` を超える
+- **THEN** それ以上曲げず、直前の安定していた角度へ戻して工程を止め、IK には進まない
 
 #### Scenario: 範囲外の設定
-- **WHEN** `waist.pitch_deg` が 5〜10° の範囲外である
+- **WHEN** `waist.pitch_deg` または `waist.max_pitch_deg` が 5〜10° の範囲外である
 - **THEN** 起動時に拒否し、何も指令しない
 
 #### Scenario: torso 座標で扱う
@@ -36,6 +44,11 @@
 - **WHEN** 箱が見えない、寸法が合わない、または机の平面が求まらない
 - **THEN** 腕を動かさず、理由を記録して停止する
 
+#### Scenario: 腕を動かす工程はこの実行で認識した箱を使う
+- **WHEN** approach 以降の工程を単独で動かす
+- **THEN** 保存した detect の結果ではなく、同じ実行の中で posture と detect をしてから IK に進む
+- **AND** 箱を採用できなければ、IK に進まずに停止する
+
 ### Requirement: IK approach to the box top
 システムは IK で、左手の吸着パッドを箱の上面中心の予備位置へ、次に接触位置へ、上面の法線の方向から動かさなければならない (SHALL)。経路は腕と吸着ハンドが箱・机に干渉しないものでなければならない (SHALL)。
 
@@ -50,7 +63,8 @@
 
 #### Scenario: 干渉を避ける
 - **WHEN** 開始姿勢から待機位置、予備位置、接触位置への経路で、腕・吸着ハンドと箱（接触の区間は吸着カップが触れる分を除く）または箱の周りの机までの余裕が `pick.clearance_m` 未満になる
-- **THEN** その経路は使わず、手を体の近くで待機位置の高さまで上げてから水平に動かす経路、または別のパッドの方位を試す
+- **THEN** 最短の関節空間の直線を初期値に、箱と机（AprilTag から求めた机の範囲）を避けるように経路を最適化する。避けられなければ、手を体の横で上げる経路を初期値に最適化し直す
+- **AND** パッドの方位と待機位置の高さの候補を並列に解き、干渉しない候補のうち経路がもっとも短いものを選ぶ
 - **AND** 干渉しない経路がなければ、腕を動かさずに停止する
 
 #### Scenario: IK が解けない

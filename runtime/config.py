@@ -21,7 +21,12 @@ class Config:
 
     @property
     def waist_pitch_rad(self):
+        """曲げ始める角度（IK の事前確認はこの角度で行う）。"""
         return math.radians(self.raw["waist"]["pitch_deg"])
+
+    @property
+    def waist_max_pitch_rad(self):
+        return math.radians(self.raw["waist"].get("max_pitch_deg", self.raw["waist"]["pitch_deg"]))
 
 
 def load(path=DEFAULT):
@@ -30,6 +35,9 @@ def load(path=DEFAULT):
     pitch = raw["waist"]["pitch_deg"]
     if not PITCH_RANGE_DEG[0] <= pitch <= PITCH_RANGE_DEG[1]:
         raise ValueError("waist.pitch_deg=%r は %s〜%s° の範囲外" % ((pitch,) + PITCH_RANGE_DEG))
+    top = raw["waist"].get("max_pitch_deg", pitch)
+    if not pitch <= top <= PITCH_RANGE_DEG[1]:
+        raise ValueError("waist.max_pitch_deg=%r は pitch_deg〜%s° の範囲外" % (top, PITCH_RANGE_DEG[1]))
     arm, waist = raw["arm"], raw["waist"]
     control = G1Control(mode_machine=int(raw["robot"]["mode_machine"]),
                         kp=float(arm["kp"]), kd=float(arm["kd"]),

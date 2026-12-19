@@ -37,7 +37,10 @@ def check(ctx, waist, arm, offline, quiet=False):
     frames = TorsoFrames()
     T_pb, size = box_pelvis(ctx, allow_default=offline)
     T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])
-    ap = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames)
+    from . import offload
+    from .approach import desk_tags
+    ap = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames,
+                       tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
     if not ap.ok:
         print("[approach] NG: %s" % ap.reason)
         return False

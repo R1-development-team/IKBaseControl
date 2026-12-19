@@ -13,11 +13,13 @@ KIN = G1Kinematics()
 
 
 def test_config_rejects_pitch_outside_range(tmp_path):
-    text = config.DEFAULT.read_text().replace("pitch_deg: 7.0", "pitch_deg: 12.0")
-    p = tmp_path / "c.yaml"
-    p.write_text(text)
-    with pytest.raises(ValueError):
-        config.load(p)
+    for old, new in (("  pitch_deg: 5.0", "  pitch_deg: 12.0"), ("max_pitch_deg: 10.0", "max_pitch_deg: 12.0")):
+        text = config.DEFAULT.read_text()
+        assert old in text
+        p = tmp_path / "c.yaml"
+        p.write_text(text.replace(old, new))
+        with pytest.raises(ValueError):
+            config.load(p)
 
 
 def test_forward_pitch_lowers_camera_view():

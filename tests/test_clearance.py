@@ -3,7 +3,7 @@ import numpy as np
 
 from controller.clearance import ArmShape, Obstacles, joint_path, path_clearance
 from controller.g1_kinematics import G1Kinematics, TorsoFrames, inverse
-from controller.pick import plan_approach
+from controller.pick import densify, plan_approach
 from runtime import config, run_g1
 
 
@@ -45,6 +45,22 @@ def test_direct_joint_move_would_hit_the_box():
     plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, cfg["pick"], cfg["ik"], frames)
     T_ik_box = inverse(frames.torso_from_pelvis(np.zeros(3))) @ T_tp @ T_pb
     obstacles = Obstacles(T_ik_box, size, 0., cfg["pick"]["desk_extent_m"])
-    direct = joint_path(arm, plan.via_q)
+    direct = joint_path(arm, plan.via_path[-1])
     assert path_clearance(ArmShape(), obstacles, direct) < 0
-    assert len(plan.via_path) > len(direct)
+    assert plan.method != "直線"
+    assert path_clearance(ArmShape(), obstacles, densify([arm] + plan.via_path)) >= 0
+
+
+def test_table_from_tags_blocks_space_under_the_table():
+    """AprilTag から決めた机の範囲の下は干渉、机の外（体の横）は干渉しない。"""
+    T = np.eye(4)
+    T[:3, 3] = .30, .04, -.0975
+    size = np.array([.125] * 3)
+    tags = [np.array([.20, .25, -.16]), np.array([.45, -.15, -.16])]
+    obs = Obstacles(T, size, 0., tags=tags, table_margin_m=.05)
+    under = np.array([[.17, .28, -.20]])  # タグの外接長方形 + 0.05 m の内側、机の面より下
+    beside = np.array([[.05, .25, -.25]])  # 体の横に下ろした手
+    above = np.array([[.40, .20, -.10]])  # 机の上
+    assert obs.margins(under, np.zeros(1))[1][0] < 0
+    assert obs.margins(beside, np.zeros(1))[1][0] > 0
+    assert obs.margins(above, np.zeros(1))[1][0] > 0

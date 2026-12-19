@@ -11,7 +11,14 @@ arm:                     # 左腕
   max_speed_rad_s: 0.2
 
 waist:
-  pitch_deg: 7.0         # 前に曲げる角度（関節角の絶対値）。5〜10 以外は拒否
+  pitch_deg: 5.0         # 曲げ始める角度（関節角の絶対値）。5〜10 以外は拒否
+  max_pitch_deg: 10.0    # ここまで step_deg ずつ曲げ、箱が頭のカメラの FOV に入ったところで止める
+  step_deg: 1.0
+  look_s: 2.0            # 各角度で箱を探す時間
+  look_frames: 3         # 箱がこの枚数続けて FOV（縁から fov_margin_px 内側）に収まれば見えたとする
+  fov_margin_px: 20
+  max_tilt_change_deg: 2.0   # バランス: 曲げ始める前からの IMU の roll / pitch の変化の上限
+  max_gyro_rad_s: 0.3        # バランス: IMU の角速度の上限
   kp: 60.0
   kd: 1.5
   max_speed_deg_s: 3.0
@@ -48,7 +55,8 @@ pick:
   pre_height_m: 0.05
   press_m: 0.005
   clearance_m: 0.01       # approach の経路で、腕・吸着ハンドと箱・机の間に空ける距離
-  desk_extent_m: 0.08     # 机とみなす範囲（箱の底面から面内でこの距離まで）
+  table_margin_m: 0.05    # 机の広さ: AprilTag の中心と箱の底面の外接長方形を、この分だけ広げる
+  desk_extent_m: 0.08     # AprilTag が見えないときの机の広さ（箱の底面から面内でこの距離まで）
   suction_wait_s: 5.0
   lift_m: 0.05
   fail_ratio: 0.5

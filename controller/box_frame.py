@@ -9,6 +9,7 @@ class BoxInTorso:
     T: np.ndarray  # torso ← box（4x4）。+z が上面の法線
     size: np.ndarray  # 箱座標 x, y, z の辺の長さ [m]
     desk_gap: float  # 箱の底面の中心と机の平面の距離 [m]（机がなければ nan）
+    desk_tags: tuple = ()  # 机の AprilTag の中心（torso 座標、m）。机の広さを決めるのに使う
 
     @property
     def top_center(self):
@@ -45,7 +46,8 @@ def box_in_torso(view, T_torso_optical, T_torso_pelvis, height=None):
         bottom = T[:3, 3] - R[:, 2] * size[2] / 2  # torso 座標
         bottom_opt = R_opt.T @ (bottom - t_opt)
         gap = abs(float(view.desk_normal @ bottom_opt) - view.desk_offset)
-    return BoxInTorso(T, size, gap)
+    tags = tuple(R_opt @ np.asarray(p) + t_opt for p in (view.desk_tags or {}).values())
+    return BoxInTorso(T, size, gap, tags)
 
 
 class Acceptance:
@@ -78,4 +80,5 @@ class Acceptance:
         T = self.history[-1].T.copy()
         T[:3, 3] = np.mean([b.T[:3, 3] for b in self.history], axis=0)
         size = np.mean([b.size for b in self.history], axis=0)
-        return BoxInTorso(T, size, float(np.mean([b.desk_gap for b in self.history]))), "accepted"
+        tags = max((b.desk_tags for b in self.history), key=len)
+        return BoxInTorso(T, size, float(np.mean([b.desk_gap for b in self.history])), tags), "accepted"

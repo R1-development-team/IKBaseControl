@@ -28,6 +28,8 @@ class G1Sample:
     stamp_ns: int  # 受信時刻（time.monotonic_ns）
     tick: int
     mode_machine: int
+    imu_rpy: tuple = (0., 0., 0.)  # pelvis の IMU の姿勢 [rad]
+    imu_gyro: tuple = (0., 0., 0.)  # pelvis の IMU の角速度 [rad/s]
 
     @property
     def waist(self):
@@ -49,7 +51,10 @@ class G1Sample:
         upper = tuple(float(state.motor_state[i].q) for i in UPPER)
         if not all(_finite(x) for x in upper):
             raise ValueError("G1 の関節角が不正")
-        return cls(upper, stamp_ns, int(state.tick), int(state.mode_machine))
+        imu = getattr(state, "imu_state", None)
+        rpy = tuple(float(x) for x in getattr(imu, "rpy", (0., 0., 0.)))
+        gyro = tuple(float(x) for x in getattr(imu, "gyroscope", (0., 0., 0.)))
+        return cls(upper, stamp_ns, int(state.tick), int(state.mode_machine), rpy, gyro)
 
 
 @dataclass(frozen=True)

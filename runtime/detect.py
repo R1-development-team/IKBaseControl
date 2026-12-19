@@ -52,12 +52,16 @@ def run_detect(ctx):
             break
     up = T_pel[:3, :3] @ np.array([0., 0., 1.])
     ctx.box_pelvis = (np.linalg.inv(T_pel) @ accepted.T, accepted.size)
+    T_pt = np.linalg.inv(T_pel)
+    ctx.desk_tags_pelvis = [T_pt[:3, :3] @ p + T_pt[:3, 3] for p in accepted.desk_tags]
     results.save_box(accepted, T_pel, stamp_ns=frame.stamp_ns, camera_frame=frame.frame_id,
                      T_torso_optical=T_opt)
     print("[detect] 採用: 中心 %s m（torso）、寸法 %s m、上面の中心 %s m"
           % (np.round(accepted.T[:3, 3], 3), np.round(accepted.size, 3), np.round(accepted.top_center, 3)))
     print("[detect] 机と箱の底面の距離 %.1f mm、机の高さ（torso の上方向）%.3f m"
           % (1000 * accepted.desk_gap, desk_height(view, T_opt, up)))
+    print("[detect] 机の広さに使う AprilTag: %d 個%s" % (len(accepted.desk_tags),
+          "" if accepted.desk_tags else "（箱の周りだけを机とみなす）"))
 
 
 def observe_boxes(ctx, duration_s):

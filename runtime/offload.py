@@ -1,10 +1,11 @@
-"""重い計画（approach の経路と干渉の確認、提示の IK）を別プロセスで解く。
+"""重い計画（approach の経路と干渉の確認、提示の IK）を別プロセスで解く。approach の候補は並列に解く。
 
 同じプロセスで解くと、scipy / numpy の計算が GIL を長く握り、rt/lowstate を受け取るスレッドが
 100 ms 以上止まって G1Bridge が fault になる（計測で最大 114 ms）。別プロセスなら止まらない。
 DDS のスレッドがあるので fork ではなく spawn で起こす。
 """
 import multiprocessing
+import os
 from concurrent.futures import ProcessPoolExecutor
 
 _POOL = None
@@ -14,19 +15,30 @@ def _ready():
     import controller.pick  # noqa: F401
     import controller.present  # noqa: F401
     controller.pick.arm_shape()
+    controller.pick.arm_shape(.04)
     return True
+
+
+def workers():
+    """主プロセス（DDS の受信）に 1 コアを残す。"""
+    return max(1, min(8, (os.cpu_count() or 2) - 1))
 
 
 def pool():
     global _POOL
     if _POOL is None:
-        _POOL = ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn"))
+        _POOL = ProcessPoolExecutor(workers(), mp_context=multiprocessing.get_context("spawn"))
     return _POOL
 
 
 def start():
     """arm_sdk を握る前に、計画用のプロセスを起こして import を済ませる。"""
-    return pool().submit(_ready).result()
+    futures = [pool().submit(_ready) for _ in range(workers())]
+    return all(f.result() for f in futures)
+
+
+def map(fn, items):
+    return list(pool().map(fn, items))
 
 
 def call(fn, *args, **kwargs):

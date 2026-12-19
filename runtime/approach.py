@@ -25,6 +25,14 @@ def box_pelvis(ctx, allow_default=False):
         return T, np.array([.125] * 3)
 
 
+def desk_tags(ctx, T_torso_pelvis):
+    """机の AprilTag の中心（torso 座標）。detect の結果がなければ空（箱の周りだけを机とみなす）。"""
+    tags = getattr(ctx, "desk_tags_pelvis", None)
+    if tags is None:
+        tags = results.load_desk_tags()
+    return [T_torso_pelvis[:3, :3] @ np.asarray(p) + T_torso_pelvis[:3, 3] for p in tags]
+
+
 def report(plan, quiet=False):
     if quiet:
         return
@@ -36,6 +44,8 @@ def report(plan, quiet=False):
           % (plan.worst_residual_mm, plan.worst_tilt_deg, plan.min_margin_rad))
     print("[approach] 上面の法線 %s から近づく。箱・机までの余裕 %.0f mm（クリアランスを除く）"
           % (np.round(-plan.down, 3), plan.clearance_mm))
+    print("[approach] 待機位置まで: %s、関節空間の長さ %.2f rad（干渉しない候補 %d 個のうち最短）"
+          % (plan.method, plan.path_length_rad, plan.candidates))
 
 
 def check(ctx, waist, arm, offline, lift=False, quiet=False):
@@ -43,7 +53,9 @@ def check(ctx, waist, arm, offline, lift=False, quiet=False):
     T_pb, size = box_pelvis(ctx, allow_default=offline)
     frames = TorsoFrames()
     T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])  # posture 後の腰
-    plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames)
+    from . import offload
+    plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames,
+                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
     report(plan, quiet)
     if not plan.ok or not lift:
         return plan.ok
@@ -81,11 +93,19 @@ def run_approach(ctx):
     from . import offload
     from .trajectory import follow
     ctx.ensure_posture()
-    T_pb, size = box_pelvis(ctx)
+    if getattr(ctx, "box_pelvis", None) is None:
+        # 動かす工程は、この実行で認識した箱だけを使う（保存した古い detect の結果では IK に進まない）
+        from .detect import run_detect
+        print("[approach] この実行で箱を認識する")
+        run_detect(ctx)  # 箱が見えなければ、ここで止まる
+    T_pb, size = ctx.box_pelvis
     T_tp = ctx.frames().torso_from_pelvis_now()
     arm0 = ctx.bridge.latest().arm
-    print("[approach] 経路を計画する（別プロセス）")
-    plan = offload.call(plan_approach, T_tp @ T_pb, size, T_tp, np.asarray(arm0), ctx.cfg["pick"], ctx.cfg["ik"])
+    print("[approach] 経路を計画する（候補を別プロセスで並列に解く）")
+    t = time.monotonic()
+    plan = plan_approach(T_tp @ T_pb, size, T_tp, np.asarray(arm0), ctx.cfg["pick"], ctx.cfg["ik"],
+                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+    print("[approach] 計画 %.1f 秒" % (time.monotonic() - t))
     report(plan)
     if not plan.ok:
         raise RuntimeError(plan.reason)

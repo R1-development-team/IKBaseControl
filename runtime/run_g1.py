@@ -137,33 +137,8 @@ def check_ik(ctx, stages, offline):
 
 
 def run_posture(ctx):
-    bridge = ctx.bridge
-    sample = bridge.latest()
-    ctx.start_arm = sample.arm
-    check = plan_posture(ctx.kin, sample.waist, ctx.cfg.waist_pitch_rad)
-    report_posture(check, sample.waist)
-    if not check.ok:
-        raise RuntimeError(check.reason)
-    w = ctx.cfg["waist"]
-    bridge.acquire()
-    deadline = time.monotonic() + UpperBody.RAMP_NS / 1e9 + 1.
-    while not bridge.ready:  # 計測値のまま重みを上げる
-        if time.monotonic() > deadline:
-            raise RuntimeError(bridge.fault or "arm_sdk の重みが上がらない")
-        time.sleep(.01)
-    bridge.set_targets(waist_pitch=check.pitch_target)
-    settle = Settle(math.radians(w["tolerance_deg"]), w["settle_s"])
-    deadline = time.monotonic() + w["timeout_s"]
-    while True:
-        now = time.monotonic()
-        error = bridge.latest().waist_pitch - check.pitch_target
-        if settle.update(error, now):
-            break
-        if now > deadline:
-            raise RuntimeError("腰ピッチが目標に入らない（誤差 %.2f°）" % math.degrees(error))
-        time.sleep(.02)
-    print("[posture] 完了: 腰ピッチ %.2f°" % math.degrees(bridge.latest().waist_pitch))
-    ctx.posture_done = True
+    from .posture import run_posture as run
+    run(ctx)
 
 
 def warmup(ctx, stages):
@@ -236,6 +211,8 @@ def main(argv=None):
             return 1
         finally:
             ctx.close()
+            from . import offload
+            offload.stop()
 
     missing = [s for s in stages if s not in IMPLEMENTED]
     if missing:
