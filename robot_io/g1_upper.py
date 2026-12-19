@@ -5,6 +5,7 @@ box_picking_R1 7584484 robot_io/g1_arm.py を元に、腰ピッチも目標を�
 """
 import math
 from dataclasses import dataclass
+from typing import Optional
 
 # HG LowCmd / LowState の motor index（G1 29DoF）
 WAIST_YAW, WAIST_ROLL, WAIST_PITCH = 12, 13, 14
@@ -28,8 +29,8 @@ class G1Sample:
     stamp_ns: int  # 受信時刻（time.monotonic_ns）
     tick: int
     mode_machine: int
-    imu_rpy: tuple = (0., 0., 0.)  # pelvis の IMU の姿勢 [rad]
-    imu_gyro: tuple = (0., 0., 0.)  # pelvis の IMU の角速度 [rad/s]
+    imu_rpy: Optional[tuple] = None  # pelvis の IMU の姿勢 [rad]。届かなければ None（0 で埋めない）
+    imu_gyro: Optional[tuple] = None  # pelvis の IMU の角速度 [rad/s]。届かなければ None
 
     @property
     def waist(self):
@@ -51,9 +52,12 @@ class G1Sample:
         upper = tuple(float(state.motor_state[i].q) for i in UPPER)
         if not all(_finite(x) for x in upper):
             raise ValueError("G1 の関節角が不正")
+        # IMU は姿勢の工程のバランスの判定にだけ使う。欠けていても腕の指令は止めず、
+        # 値はそのまま渡す（欠けたら None、非有限はそのまま）。判定する側が拒否する
         imu = getattr(state, "imu_state", None)
-        rpy = tuple(float(x) for x in getattr(imu, "rpy", (0., 0., 0.)))
-        gyro = tuple(float(x) for x in getattr(imu, "gyroscope", (0., 0., 0.)))
+        rpy, gyro = getattr(imu, "rpy", None), getattr(imu, "gyroscope", None)
+        rpy = None if rpy is None else tuple(float(x) for x in rpy)
+        gyro = None if gyro is None else tuple(float(x) for x in gyro)
         return cls(upper, stamp_ns, int(state.tick), int(state.mode_machine), rpy, gyro)
 
 
