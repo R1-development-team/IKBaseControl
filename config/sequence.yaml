@@ -79,12 +79,19 @@ present:
   max_incidence_deg: 20.0
   margin_px: 20
   min_face_px: 200
+  rotation_push_m: 0.03      # 提示位置でスピンドルを回すと箱が胴体に入るとき、光軸方向に遠ざける量
+  body_clearance_m: 0.005    # 箱と胴体のメッシュの間に空ける距離（経路と回転で確かめる）
 
 spin:
   drive_pct: 10
   brake_lead_deg: 2.0
   timeout_s: 3.0
   settle_s: 0.5
+  align_step_deg: 5.0        # 最初の面を正対させるときの1回の送りの上限（送るたびに depth で測り直す）
+  align_tol_deg: 2.0         # 正対とみなす残り
+  align_max_iters: 24
+  align_brake_lead_deg: 1.0  # 小さな送りでのブレーキの先行角
+  align_shrink: 0.6          # 予測した面を中心へ縮めた範囲の depth だけを使う
 
 ocr:
   font: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc   # 印字に近い日本語フォント

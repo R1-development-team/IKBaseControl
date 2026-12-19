@@ -7,31 +7,37 @@ from .present import back_from_present
 
 
 def home_spindle(ctx):
-    """4面撮れた（270° で止まっている）ときだけ、スピンドルを正方向に 90° 送って 360°（元の向き）に戻す。
+    """4面撮れたときだけ、スピンドルを正方向に送って累計 360°（持ち上げたときの向き）に戻す。
 
-    inspect の QuarterTurnSpindle は撮影の後に tick を止めているので使わない。新しく作り、いまの角度を 0 として
-    0 → 90° の1歩を送る（QuarterTurnSpindle は +90° ずつしか受け付けない）。途中で止まったときは回さない。
+    inspect の AngleSpindle は撮影の後に tick を止めているので使わない。新しく作り、いまの角度を 0 として
+    360° − 累計 だけ送る（最初の面を正対させた分を含めて戻す）。途中で止まった、または回転の監視が
+    異常を出したときは回さない（spindle_ok が false）。
     """
     if getattr(ctx, "spindle", None) is None:
         return
     if not getattr(ctx, "spindle_ok", False):
-        print("[return] スピンドルは途中の角度のまま戻す")
+        print("[return] スピンドルは %.1f° のまま戻す（%s）" % (ctx.spindle_deg, ctx.spindle_reason or "4面撮れていない"))
         return
-    from controller.spindle import QuarterTurnSpindle
+    from controller.spindle import AngleSpindle
     from .capture import SpindleTicker
     spin, hand = ctx.cfg["spin"], ctx.hand()
-    spindle = QuarterTurnSpindle(hand.hand, drive_pct=spin["drive_pct"], brake_lead_deg=spin["brake_lead_deg"],
-                                 timeout_s=spin["timeout_s"])
+    turn = 360. - ctx.spindle_deg
+    ctx.spindle_ok = False  # 2回は送らない
+    if turn < 1.:
+        return
+    spindle = AngleSpindle(hand.hand, drive_pct=spin["drive_pct"], brake_lead_deg=spin["brake_lead_deg"],
+                           timeout_s=spin["timeout_s"])
     ticker = SpindleTicker(spindle, hand)
     try:
-        print("[return] スピンドルを 270° → 360°（元の向き）へ送る")
+        print("[return] スピンドルを %.1f° → 360°（元の向き）へ送る" % ctx.spindle_deg)
         ticker.turn_to(0, spin["timeout_s"])  # いまの角度で止まっていることを確かめる
-        ticker.turn_to(90, spin["timeout_s"])
-        ctx.spindle_ok = False  # 2回は送らない
+        ticker.turn_to(round(turn, 1), spin["timeout_s"])
     except Exception as exc:
         print("[return] スピンドルを戻せない: %s。途中の角度のまま戻す" % exc)
     finally:
         ticker.stop()
+        if spindle.angle_deg is not None:
+            ctx.spindle_deg = (ctx.spindle_deg + spindle.angle_deg) % 360.
 
 
 def retreat(ctx):

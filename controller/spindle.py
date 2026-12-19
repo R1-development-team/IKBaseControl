@@ -107,9 +107,12 @@ class QuarterTurnSpindle:
             raise ValueError("spindle_drift")
         return angle
 
+    def _target_ok(self, target):
+        return (type(target) in (int, float) and target in (0, 90, 180, 270, 360)
+                and (target == self.target_deg or (self.settled and target == self.target_deg + 90)))
+
     def _poll(self, target):
-        if (type(target) not in (int, float) or target not in (0, 90, 180, 270, 360)
-                or (target != self.target_deg and not (self.settled and target == self.target_deg + 90))):
+        if not self._target_ok(target):
             raise ValueError("spindle_target_sequence")
         now = self.hand.clock()
         if not math.isfinite(now) or (self._last_poll is not None and now <= self._last_poll):
@@ -206,6 +209,18 @@ class QuarterTurnSpindle:
             self._count = 0
         self._count += 1
         return self._count >= MIN_REPORTS and now - self._stationary_since >= STILL_S
+
+
+class AngleSpindle(QuarterTurnSpindle):
+    """IKBaseControl: 止まった後に、いまより先の任意の角度（0〜450°）へ正方向に送れる版。
+
+    最初の1面を depth で正対させる小さな回転と、合わせた角度からの 90° 送り、元の向きへの戻しに使う。
+    ゆっくり回すときは drive_pct を小さくする（止まっている間なら変えてよい）。
+    """
+
+    def _target_ok(self, target):
+        return (type(target) in (int, float) and math.isfinite(target) and 0 <= target <= 450
+                and (target == self.target_deg or (self.settled and target > self.target_deg)))
 
 
 def turn_measured(arm, spindle, tick, expose=None):

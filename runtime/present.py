@@ -3,11 +3,10 @@ import numpy as np
 
 from controller.g1_kinematics import TorsoFrames
 from controller.pick import TorsoFK, line, make_ik, plan_approach
-from controller.present import PresentIK, plan_present
+from controller.body import path_intrusion
+from controller.present import plan_present_route
 from . import results
 from .approach import box_pelvis, move
-
-RAISE_M = .10  # 提示の前に、持上げ位置からさらに上げる量（机と隣の物から離す）
 
 
 def intrinsics(ctx, nominal=False):
@@ -26,7 +25,10 @@ def report(plan, quiet=False):
     if not plan.ok:
         print("[present] NG: %s" % plan.reason)
         return
-    print("[present] IK OK: 面までの距離 %.2f m、可動範囲までの最小余裕 %.2f rad" % (plan.face_distance_m, plan.margin_rad))
+    print("[present] IK OK: 面までの距離 %.2f m%s、可動範囲までの最小余裕 %.2f rad、先に %.0f mm 上げる、"
+          "箱と胴体の余裕 %.1f mm"
+          % (plan.face_distance_m, "（回転時の干渉を避けて 3 cm 遠ざけた）" if plan.pushed else "",
+             plan.margin_rad, 1000 * plan.raise_m, -plan.body_mm))
     for v in plan.views:
         print("[present]   スピンドル %3d°: %s 面、入射 %.1f°、画像の縁まで %.0f px、短辺 %.0f px"
               % (v.spindle_deg, v.face, v.incidence_deg, v.min_margin_px, v.short_side_px))
@@ -53,8 +55,8 @@ def check(ctx, waist, arm, offline, quiet=False):
         if not quiet:
             print("[present] lift の記録がないので、上面の中心で吸着したとして確認する")
     K, wh = intrinsics(ctx, nominal=quiet)
-    plan = plan_present(frames.torso_from_optical(), T_tcp_box, size, lift_q, K, wh,
-                        ctx.cfg["present"], ctx.cfg["ik"])
+    plan = plan_present_route(frames.torso_from_optical(), T_tcp_box, size, lift_q, ap.down, ap.side, K, wh,
+                              ctx.cfg["present"], ctx.cfg["ik"])
     report(plan, quiet)
     return plan.ok
 
@@ -84,29 +86,39 @@ def run_present(ctx):
     K, wh = intrinsics(ctx)
     T_to = T_torso_optical(ctx)
     a = ctx.approach
-    up_ik = make_ik(a["down"], a["side"], ik_cfg)
     q = np.asarray(ctx.bridge.latest().arm)
-    start = up_ik.transform(q)[0]
-    raise_path = line(up_ik, q, start, start - np.asarray(a["down"]) * RAISE_M)
-    plan = offload.call(plan_present, T_to, T_tcp_box, size, raise_path[-1], K, wh, ctx.cfg["present"], ik_cfg)
+    # 持上げ後に推定した T_tcp_box で、経路とスピンドルの回転の間に箱が胴体に入らないものを選ぶ
+    plan = offload.call(plan_present_route, T_to, T_tcp_box, size, q, a["down"], a["side"], K, wh,
+                        ctx.cfg["present"], ik_cfg)
     report(plan)
     if not plan.ok:
         raise RuntimeError(plan.reason)
-    print("[present] さらに %.0f mm 上げる" % (1000 * RAISE_M))
-    print("[present] そのままカメラの前へ（関節空間、1本の軌道）")
-    error = follow(ctx, list(raise_path) + [plan.q], ik_cfg["joint_tol_rad"], ik_cfg["settle_s"])
+    print("[present] さらに %.0f mm 上げてから、カメラの前へ（関節空間、1本の軌道）" % (1000 * plan.raise_m))
+    error = follow(ctx, plan.route[1:], ik_cfg["joint_tol_rad"], ik_cfg["settle_s"])
     print("[present] ゴール: 関節の誤差 %.3f rad" % error)
-    ctx.present = dict(q=plan.q, raise_q=raise_path[-1], face_distance_m=plan.face_distance_m,
+    ctx.present = dict(q=plan.q, route=plan.route, raise_m=plan.raise_m, pushed=plan.pushed,
+                       face_distance_m=plan.face_distance_m,
                        T_torso_tcp=plan.T_torso_tcp, T_torso_optical=T_to, K=K, image_wh=wh)
     results.save("present", ctx.present)
 
 
+def back_route(ctx):
+    """提示位置から持上げ位置へ戻る経路（present で通った経路の逆）と、いまのスピンドル角での箱と胴体の干渉。"""
+    p = ctx.present
+    route = [np.asarray(q, float) for q in p["route"]][::-1]
+    spindle = float(getattr(ctx, "spindle_deg", 0.) or 0.) % 360.
+    clearance = ctx.cfg["present"].get("body_clearance_m", .005)
+    depth, _ = path_intrusion(TorsoFK(), np.asarray(ctx.lift["T_tcp_box"]), np.asarray(ctx.approach["size_m"]),
+                              [np.asarray(ctx.bridge.latest().arm, float)] + route, spindle, clearance)
+    return route, spindle, depth
+
+
 def back_from_present(ctx):
+    """提示位置から、持上げ位置まで戻る（返却の前半）。動く前に、いまのスピンドル角で箱が胴体に入らないか確かめる。"""
     from .trajectory import follow
-    """提示位置から、持上げ位置まで戻る（返却の前半）。"""
-    ik_cfg, p = ctx.cfg["ik"], ctx.present
-    q0, q1 = np.asarray(ctx.bridge.latest().arm), np.asarray(p["raise_q"])
-    a = ctx.approach
-    ik = make_ik(a["down"], a["side"], ik_cfg)
-    start = ik.transform(q1)[0]
-    follow(ctx, [q1] + line(ik, q1, start, start + np.asarray(a["down"]) * RAISE_M), ik_cfg["joint_tol_rad"])
+    route, spindle, depth = back_route(ctx)
+    if depth > 0:
+        raise RuntimeError("返却の経路で箱が胴体に %.1f mm 入る（スピンドル %.0f°）。動かさずに止める"
+                           % (1000 * depth, spindle))
+    print("[return] present の経路を逆にたどって持上げ位置へ（箱と胴体の余裕 %.1f mm）" % (-1000 * depth))
+    follow(ctx, route, ctx.cfg["ik"]["joint_tol_rad"])
