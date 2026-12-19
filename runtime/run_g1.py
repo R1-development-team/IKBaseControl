@@ -149,7 +149,9 @@ def warmup(ctx, stages):
     受け取れず、状態の途切れとして止まってしまうため。
     """
     t = time.monotonic()
-    from . import approach, capture, detect, finish, grasp, ocr, present  # noqa: F401
+    from . import approach, capture, detect, finish, grasp, present  # noqa: F401
+    if "ocr" in stages:  # OCR だけが Pillow を使う。ほかの工程は Pillow がなくても動く
+        from . import ocr  # noqa: F401
     if ctx.cfg["tf"]["source"] == "tf" and any(s != "posture" for s in stages):
         ctx.frames()  # rclpy とカメラの購読を先に開く
     if any(s in ("approach", "grasp", "lift", "present", "inspect", "return") for s in stages):
