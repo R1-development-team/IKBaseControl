@@ -63,12 +63,13 @@ class HandService:
                 raise RuntimeError("吸着ハンドの報告が届かない（%s）" % (self.error or self.status().link))
             time.sleep(.02)
 
-    def close(self):
+    def close(self, release=True):
+        """release=False なら、ポンプは ON のまま残す（箱を持ったまま止まるとき、落とさないため）。"""
         self._stop.set()
         self._worker.join(.5)
         try:
             with self.lock:
-                if self.hand.pump_requested == "on":
+                if release and self.hand.pump_requested == "on":
                     self.hand.request_suction(False)
         finally:
             self.link.close()

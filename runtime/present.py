@@ -72,6 +72,8 @@ def T_torso_optical(ctx):
 
 
 def run_present(ctx):
+    from . import offload
+    from .trajectory import follow
     ensure_lift(ctx)
     ik_cfg = ctx.cfg["ik"]
     T_tcp_box = np.asarray(ctx.lift["T_tcp_box"])
@@ -83,19 +85,13 @@ def run_present(ctx):
     q = np.asarray(ctx.bridge.latest().arm)
     start = up_ik.transform(q)[0]
     raise_path = line(up_ik, q, start, start - np.asarray(a["down"]) * RAISE_M)
-    plan = plan_present(T_to, T_tcp_box, size, raise_path[-1], K, wh, ctx.cfg["present"], ik_cfg, PresentIK())
+    plan = offload.call(plan_present, T_to, T_tcp_box, size, raise_path[-1], K, wh, ctx.cfg["present"], ik_cfg)
     report(plan)
     if not plan.ok:
         raise RuntimeError(plan.reason)
     print("[present] さらに %.0f mm 上げる" % (1000 * RAISE_M))
-    for qq in raise_path:
-        move(ctx, qq, 3 * ik_cfg["joint_tol_rad"])
-    print("[present] カメラの前へ（関節空間）")
-    steps = 20
-    q0 = raise_path[-1]
-    for i in range(1, steps + 1):
-        move(ctx, q0 + (plan.q - q0) * i / steps, 3 * ik_cfg["joint_tol_rad"])
-    error = move(ctx, plan.q, ik_cfg["joint_tol_rad"], ik_cfg["settle_s"])
+    print("[present] そのままカメラの前へ（関節空間、1本の軌道）")
+    error = follow(ctx, list(raise_path) + [plan.q], ik_cfg["joint_tol_rad"], ik_cfg["settle_s"])
     print("[present] ゴール: 関節の誤差 %.3f rad" % error)
     ctx.present = dict(q=plan.q, raise_q=raise_path[-1], face_distance_m=plan.face_distance_m,
                        T_torso_tcp=plan.T_torso_tcp, T_torso_optical=T_to, K=K, image_wh=wh)
@@ -103,13 +99,11 @@ def run_present(ctx):
 
 
 def back_from_present(ctx):
+    from .trajectory import follow
     """提示位置から、持上げ位置まで戻る（返却の前半）。"""
     ik_cfg, p = ctx.cfg["ik"], ctx.present
     q0, q1 = np.asarray(ctx.bridge.latest().arm), np.asarray(p["raise_q"])
-    for i in range(1, 21):
-        move(ctx, q0 + (q1 - q0) * i / 20, 3 * ik_cfg["joint_tol_rad"])
     a = ctx.approach
     ik = make_ik(a["down"], a["side"], ik_cfg)
     start = ik.transform(q1)[0]
-    for qq in line(ik, q1, start, start + np.asarray(a["down"]) * RAISE_M):
-        move(ctx, qq, 3 * ik_cfg["joint_tol_rad"])
+    follow(ctx, [q1] + line(ik, q1, start, start + np.asarray(a["down"]) * RAISE_M), ik_cfg["joint_tol_rad"])

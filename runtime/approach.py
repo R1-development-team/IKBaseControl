@@ -34,6 +34,8 @@ def report(plan, quiet=False):
     print("[approach] 上面の中心 %s m（torso）" % np.round(plan.top_torso, 3))
     print("[approach] IK OK: 最大残差 %.2f mm、最大傾き %.2f°、可動範囲までの最小余裕 %.2f rad"
           % (plan.worst_residual_mm, plan.worst_tilt_deg, plan.min_margin_rad))
+    print("[approach] 上面の法線 %s から近づく。箱・机までの余裕 %.0f mm（クリアランスを除く）"
+          % (np.round(-plan.down, 3), plan.clearance_mm))
 
 
 def check(ctx, waist, arm, offline, lift=False, quiet=False):
@@ -76,26 +78,29 @@ def move(ctx, q, tol, settle_s=0., timeout=None):
 
 
 def run_approach(ctx):
+    from . import offload
+    from .trajectory import follow
     ctx.ensure_posture()
     T_pb, size = box_pelvis(ctx)
     T_tp = ctx.frames().torso_from_pelvis_now()
-    plan = plan_approach(T_tp @ T_pb, size, T_tp, ctx.bridge.latest().arm, ctx.cfg["pick"], ctx.cfg["ik"])
+    arm0 = ctx.bridge.latest().arm
+    print("[approach] 経路を計画する（別プロセス）")
+    plan = offload.call(plan_approach, T_tp @ T_pb, size, T_tp, np.asarray(arm0), ctx.cfg["pick"], ctx.cfg["ik"])
     report(plan)
     if not plan.ok:
         raise RuntimeError(plan.reason)
     ik = ctx.cfg["ik"]
-    print("[approach] 上方の待機姿勢へ（関節空間）")
-    move(ctx, plan.via_q, ik["joint_tol_rad"])
-    print("[approach] 予備位置へ")
-    for q in plan.pre_path[:-1]:
-        move(ctx, q, 3 * ik["joint_tol_rad"])
-    move(ctx, plan.pre_path[-1], ik["joint_tol_rad"])
-    print("[approach] 接触位置へ")
-    for q in plan.contact_path[:-1]:
-        move(ctx, q, 3 * ik["joint_tol_rad"])
-    error = move(ctx, plan.contact_q, ik["joint_tol_rad"], ik["settle_s"])
+    print("[approach] 上方の待機位置を通って予備位置へ（1本の軌道）")
+    follow(ctx, plan.via_path + plan.pre_path, ik["joint_tol_rad"])
+    print("[approach] 接触位置へ（上面の法線に沿って）")
+    error = follow(ctx, plan.contact_path, ik["joint_tol_rad"], ik["settle_s"], speed_ratio=.4)
     print("[approach] ゴール: 関節の誤差 %.3f rad" % error)
-    ctx.approach = dict(pre_q=plan.pre_path[-1], contact_q=plan.contact_q, top_torso=plan.top_torso,
+    # 戻りの経路（予備位置 → via → 開始姿勢）。干渉を確かめた経路を逆にたどる。
+    # やり直し（retry）のときは、開始姿勢が前回の予備位置なので、前回の戻りの経路をつなげる。
+    back = list(reversed(plan.pre_path)) + list(reversed(plan.via_path[:-1])) + [np.asarray(arm0)]
+    if ctx.approach is not None:
+        back += [np.asarray(q) for q in ctx.approach.get("retreat_path", [])]
+    ctx.approach = dict(pre_q=plan.pre_path[-1], contact_q=plan.contact_q, top_torso=plan.top_torso, retreat_path=back,
                         T_pelvis_box=T_pb, size_m=size, down=plan.down, side=plan.side,
                         pre_point=plan.pre_point, contact_point=plan.contact_point)
     results.save("approach", ctx.approach)

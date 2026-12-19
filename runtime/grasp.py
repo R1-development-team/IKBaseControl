@@ -9,6 +9,7 @@ import numpy as np
 from controller.pick import TorsoFK, judge_lift, line, make_ik
 from . import results
 from .approach import move, run_approach
+from .trajectory import follow
 from .detect import observe_boxes, run_detect
 
 
@@ -49,13 +50,11 @@ def try_lift(ctx, fk):
     T0, box0 = fk.torso_from_tcp(q0), box_center_now(ctx)
     path = lift_path(ctx, cfg["lift_m"])
     print("[lift] %.0f mm 持ち上げる" % (1000 * cfg["lift_m"]))
-    for q in path[:-1]:
-        move(ctx, q, 3 * ik["joint_tol_rad"])
-    move(ctx, path[-1], ik["joint_tol_rad"], ik["settle_s"])
+    follow(ctx, path, ik["joint_tol_rad"], ik["settle_s"], speed_ratio=.4)
     T1 = fk.torso_from_tcp(np.asarray(ctx.bridge.latest().arm))
     boxes = observe_boxes(ctx, cfg["observe_s"])
     if not boxes:
-        raise RuntimeError("持ち上げた後に箱が見えない。判定できないので保持したまま止める")
+        raise RuntimeError("持ち上げた後に箱が見えない。判定できないので止める（箱は下ろしてから離す）")
     box1 = np.median([b.T[:3, 3] for b in boxes], axis=0)
     ok, delta, hand = judge_lift(T0, T1, box0, box1, cfg["fail_ratio"])
     print("[lift] 手の移動 %.1f mm、手から見た箱の変化 %.1f mm → %s"
@@ -74,8 +73,7 @@ def retry(ctx):
     back = line(make_ik(a["down"], a["side"], ik), np.asarray(ctx.bridge.latest().arm),
                 np.asarray(a["contact_point"]) - np.asarray(a["down"]) * ctx.cfg["pick"]["lift_m"],
                 np.asarray(a["pre_point"]))
-    for q in back:
-        move(ctx, q, 3 * ik["joint_tol_rad"])
+    follow(ctx, back, ik["joint_tol_rad"])
     ctx.box_pelvis = None
     run_detect(ctx)
     run_approach(ctx)
@@ -113,12 +111,11 @@ def put_back(ctx):
     q = np.asarray(ctx.bridge.latest().arm)
     now = ik.transform(q)[0]
     print("[place] 箱を下ろす")
-    for q in line(ik, q, now, place_point):
-        move(ctx, q, 3 * ik_cfg["joint_tol_rad"])
-    move(ctx, q, ik_cfg["joint_tol_rad"], ik_cfg["settle_s"])
+    down_path = line(ik, q, now, place_point)
+    follow(ctx, down_path, ik_cfg["joint_tol_rad"], ik_cfg["settle_s"], speed_ratio=.4)
+    q = down_path[-1]
     ctx.hand().suction(False)
     time.sleep(place["release_wait_s"])
     ctx.grasped = False
     print("[place] 予備位置へ退避")
-    for q in line(ik, q, place_point, np.asarray(a["pre_point"])):
-        move(ctx, q, 3 * ik_cfg["joint_tol_rad"])
+    follow(ctx, line(ik, q, place_point, np.asarray(a["pre_point"])), ik_cfg["joint_tol_rad"])

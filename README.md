@@ -31,13 +31,17 @@ detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の
 |---|---|---|
 | `scripts/1_posture.py` | 腰を曲げる | あり |
 | `scripts/2_detect.py` | 箱を認識し、`runs/latest/detect.json` に保存 | なし |
-| `scripts/3_approach.py` | 箱の上面へパッドを下ろす（detect の結果を読む。腰が曲がっていなければ先に曲げる） | あり |
+| `scripts/3_approach.py` | 箱の上面の法線の方向からパッドを下ろす。腕・吸着ハンドが箱と机に当たらない経路を選ぶ（detect の結果を読む。腰が曲がっていなければ先に曲げる） | あり |
 | `scripts/4_grasp.py` | 吸着 ON、5 秒待つ（approach がまだなら先に動かす） | あり |
 | `scripts/5_lift.py` | 5 cm 持上げ、吸着の成否を判定、失敗ならやり直す | あり |
 | `scripts/6_present.py` | 箱を傾けて側面をカメラに正対させる（面まで約 0.20 m） | あり |
-| `scripts/7_inspect.py` 〜 `9_return.py` | 以降の工程（未実装のものは「未実装」と出る） | — |
+| `scripts/7_inspect.py` | スピンドルを 90° ずつ送り、4側面を撮る（`runs/<日時>/face_*.png`） | あり |
+| `scripts/8_ocr.py` | 撮った面を OCR し、`runs/<日時>/result.json` に書く（読めない面は理由付きで failed） | なし |
+| `scripts/9_return.py` | スピンドルを元の向きに戻し、箱を元の位置に下ろして吸着を OFF、approach の経路を逆にたどって開始姿勢へ | あり |
 
-箱を持ったまま工程が終わったときは、Enter で箱を元の高さに下ろして吸着を OFF にしてから、arm_sdk を手放す。
+箱を持ったまま工程が終わったとき、または途中で止まったとき（例: 持ち上げた後に箱が見えない）は、Enter で箱を元の高さに下ろして吸着を OFF にし、approach の経路を逆にたどってから、arm_sdk を手放す。下ろせないときや Ctrl-C のときは、箱を落とさないよう吸着を ON のまま終わる。
+
+腕の経路は1本の軌道として（点ごとに止まらずに）たどる。重い計画（approach の経路と干渉の確認、提示の IK）は別プロセスで解く（同じプロセスで解くと `rt/lowstate` の受信が止まり、ブリッジが止まるため）。approach の計画は 10〜40 秒ほどかかる。
 
 前の工程の結果は `runs/latest/` から読む。指令しない工程は `rt/arm_sdk` に触れないので、`1_posture.py` が腰を保持している間に、別の端末で `2_detect.py` を動かせる。
 

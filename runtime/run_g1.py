@@ -13,6 +13,8 @@ from pathlib import Path
 import sys
 import time
 
+import numpy as np
+
 from controller.g1_kinematics import ARM_NAMES, G1Kinematics, WAIST_NAMES
 from controller.waist import Settle, plan_posture
 from robot_io.g1_bridge import G1Bridge, open_sdk
@@ -20,7 +22,7 @@ from robot_io.g1_upper import UpperBody
 from .config import DEFAULT, load
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
-IMPLEMENTED = ("posture", "detect", "approach", "grasp", "lift", "present")
+IMPLEMENTED = STAGES
 MOTION = ("posture", "approach", "grasp", "lift", "present", "inspect", "return")  # rt/arm_sdk に指令する工程
 HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
 
@@ -46,6 +48,12 @@ class Context:
         self.grasped = False
         self.lift = None
         self.present = None
+        self.start_arm = None  # posture 開始時の左腕（return で戻す）
+        self.spindle = None
+        self.spindle_ok = None
+        self.captures = None
+        self.run_dir = None
+        self.returned = False
         self._hand = None
 
     def camera(self):
@@ -75,7 +83,9 @@ class Context:
 
     def close(self):
         if self._hand is not None:
-            self._hand.close()  # ポンプが ON なら OFF にする
+            if self.grasped:  # 箱を下ろせていない。OFF にすると箱が落ちるので吸着は残す
+                print("注意: 箱を持ったまま終わる。吸着は ON のまま残す（手で箱を受け取ってから 'l' で OFF）")
+            self._hand.close(release=not self.grasped)  # 持っていなければ、ポンプが ON なら OFF にする
         if self._camera is not None:
             self._camera.close()
         if self.bridge is not None:
@@ -110,9 +120,12 @@ def check_ik(ctx, stages, offline):
             else:
                 from .detect import run_detect
                 run_detect(ctx)  # 認識だけで、指令は出さない
-        elif stage == "present":
-            from .present import check as check_present
-            ok &= check_present(ctx, waist, arm, offline)
+        elif stage in ("present", "inspect", "return"):
+            if stage == "present" or not {"present", "inspect"} & set(stages[:stages.index(stage)]):
+                from .present import check as check_present  # inspect/return は present の姿勢を通る
+                ok &= check_present(ctx, waist, arm, offline)
+        elif stage == "ocr":
+            print("[ocr] ロボットは動かさない（IK の確認はない）")
         elif stage in ("approach", "grasp", "lift"):
             if stage == "approach" or "approach" not in stages:  # 単独の grasp/lift は approach も動かす
                 from .approach import check
@@ -126,6 +139,7 @@ def check_ik(ctx, stages, offline):
 def run_posture(ctx):
     bridge = ctx.bridge
     sample = bridge.latest()
+    ctx.start_arm = sample.arm
     check = plan_posture(ctx.kin, sample.waist, ctx.cfg.waist_pitch_rad)
     report_posture(check, sample.waist)
     if not check.ok:
@@ -159,13 +173,15 @@ def warmup(ctx, stages):
     受け取れず、状態の途切れとして止まってしまうため。
     """
     t = time.monotonic()
-    from . import approach, detect, grasp, present  # noqa: F401
+    from . import approach, capture, detect, finish, grasp, ocr, present  # noqa: F401
     if ctx.cfg["tf"]["source"] == "tf" and any(s != "posture" for s in stages):
         ctx.frames()  # rclpy とカメラの購読を先に開く
     if any(s in ("approach", "grasp", "lift", "present", "inspect", "return") for s in stages):
-        waist, arm = home_state()
-        approach.check(ctx, waist, arm, offline=True, lift=True, quiet=True)
-        present.check(ctx, waist, arm, offline=True, quiet=True)
+        from controller.pick import make_ik
+        from . import offload, trajectory  # noqa: F401
+        offload.start()  # 重い計画は別プロセスで解く（runtime/offload.py）
+        ik = make_ik([0, 0, -1], [1, 0, 0], ctx.cfg["ik"])  # 持上げ・下ろす直線の IK は、このプロセスで解く
+        ik.solve(np.array([.3, .05, .05]), ik.home(np.array([.3, .05, .05])))
     print("[準備] %.1f 秒" % (time.monotonic() - t))
 
 
@@ -187,6 +203,15 @@ def run_stage(ctx, stage):
     elif stage == "present":
         from .present import run_present
         run_present(ctx)
+    elif stage == "inspect":
+        from .capture import run_inspect
+        run_inspect(ctx)
+    elif stage == "ocr":
+        from .ocr import run_ocr
+        run_ocr(ctx)
+    elif stage == "return":
+        from .finish import run_return
+        run_return(ctx)
 
 
 def main(argv=None):
@@ -232,10 +257,14 @@ def main(argv=None):
         if ctx.grasped:
             from .grasp import put_back
             input("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします: ")
+            from .finish import home_spindle
+            home_spindle(ctx)
             if ctx.present is not None:
                 from .present import back_from_present
                 back_from_present(ctx)
             put_back(ctx)
+            from .finish import retreat
+            retreat(ctx)  # 予備位置のまま arm_sdk を手放すと、腕が箱の近くを通って戻るため
         if moves:
             input("姿勢を保持しています。Enter で arm_sdk を手放します: ")
         return 0
@@ -244,9 +273,31 @@ def main(argv=None):
         return 1
     except Exception as exc:
         print("停止: %s" % exc)
+        if ctx.grasped:  # 吸着したまま止まった。OFF だけにすると宙で箱が落ちるので、下ろしてから離す
+            put_back_after_error(ctx)
         return 1
     finally:
         ctx.close()
+        from . import offload
+        offload.stop()
+
+
+def put_back_after_error(ctx):
+    from .finish import home_spindle
+    from .grasp import put_back
+    from .present import back_from_present
+    try:
+        input("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします（Ctrl-C で吸着したまま止める）: ")
+        home_spindle(ctx)
+        if ctx.present is not None:
+            back_from_present(ctx)
+        put_back(ctx)
+        from .finish import retreat
+        retreat(ctx)
+    except KeyboardInterrupt:
+        print("\n吸着したまま止める")
+    except Exception as exc:
+        print("下ろせない: %s。吸着したまま止める" % exc)
 
 
 if __name__ == "__main__":

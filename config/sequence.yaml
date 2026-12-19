@@ -47,6 +47,8 @@ perception:
 pick:
   pre_height_m: 0.05
   press_m: 0.005
+  clearance_m: 0.01       # approach の経路で、腕・吸着ハンドと箱・机の間に空ける距離
+  desk_extent_m: 0.08     # 机とみなす範囲（箱の底面から面内でこの距離まで）
   suction_wait_s: 5.0
   lift_m: 0.05
   fail_ratio: 0.5
@@ -71,6 +73,10 @@ spin:
   brake_lead_deg: 2.0
   timeout_s: 3.0
   settle_s: 0.5
+
+ocr:
+  font: /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc   # 印字に近い日本語フォント
+  vocabulary: ["紙コップ個"]   # 印字の品名と数量に出てくる文字（現場の品目に合わせる）
 
 place:
   clearance_m: 0.003
