@@ -102,14 +102,25 @@ def run_present(ctx):
     results.save("present", ctx.present)
 
 
-def back_route(ctx):
-    """提示位置から持上げ位置へ戻る経路（present で通った経路の逆）と、いまのスピンドル角での箱と胴体の干渉。"""
-    p = ctx.present
-    route = [np.asarray(q, float) for q in p["route"]][::-1]
+def held_box_depth(ctx, path):
+    """持っている箱を、いまのスピンドル角で path（関節角の列）に沿って動かしたときに胴体へ入る深さの最大 [m]。
+
+    箱を持っていない、または持上げの記録がないときは -inf（確かめるものがない）。
+    """
+    if not getattr(ctx, "grasped", False) or not ctx.lift or "T_tcp_box" not in ctx.lift:
+        return -np.inf, 0.
     spindle = float(getattr(ctx, "spindle_deg", 0.) or 0.) % 360.
     clearance = ctx.cfg["present"].get("body_clearance_m", .005)
     depth, _ = path_intrusion(TorsoFK(), np.asarray(ctx.lift["T_tcp_box"]), np.asarray(ctx.approach["size_m"]),
-                              [np.asarray(ctx.bridge.latest().arm, float)] + route, spindle, clearance)
+                              [np.asarray(ctx.bridge.latest().arm, float)] + [np.asarray(q, float) for q in path],
+                              spindle, clearance)
+    return depth, spindle
+
+
+def back_route(ctx):
+    """提示位置から持上げ位置へ戻る経路（present で通った経路の逆）と、いまのスピンドル角での箱と胴体の干渉。"""
+    route = [np.asarray(q, float) for q in ctx.present["route"]][::-1]
+    depth, spindle = held_box_depth(ctx, route)
     return route, spindle, depth
 
 

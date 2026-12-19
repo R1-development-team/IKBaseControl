@@ -112,6 +112,11 @@ def put_back(ctx):
     now = ik.transform(q)[0]
     print("[place] 箱を下ろす")
     down_path = line(ik, q, now, place_point)
+    from .present import held_box_depth
+    depth, spindle = held_box_depth(ctx, down_path)
+    if depth > 0:
+        raise RuntimeError("箱を下ろす経路で箱が胴体に %.1f mm 入る（スピンドル %.0f°）。動かさずに止める"
+                           % (1000 * depth, spindle))
     follow(ctx, down_path, ik_cfg["joint_tol_rad"], ik_cfg["settle_s"], speed_ratio=.4)
     q = down_path[-1]
     ctx.hand().suction(False)
