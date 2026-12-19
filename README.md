@@ -29,7 +29,7 @@ detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の
 
 | スクリプト | 工程 | 指令 |
 |---|---|---|
-| `scripts/1_posture.py` | 腰を 5° から 1° ずつ曲げ、頭のカメラの FOV に箱が収まったところで止める（上限 10°。IMU でバランスが崩れたら直前の角度に戻して止める） | あり |
+| `scripts/1_posture.py` | 腰を 5° から 1°/s でゆっくり曲げながら箱の検出アルゴリズムを回し、検出が動いたところで止める（上限 10°。IMU でバランスが崩れたら 1° 戻して止める） | あり |
 | `scripts/2_detect.py` | 箱を認識し、`runs/latest/detect.json` に保存 | なし |
 | `scripts/3_approach.py` | 箱の上面の法線の方向からパッドを下ろす。最短の経路から、箱と机（AprilTag から求めた範囲）を避けるように曲げる。候補は並列に解く（posture と detect をこの実行でしてから。保存した古い detect の結果では動かない） | あり |
 | `scripts/4_grasp.py` | 吸着 ON、5 秒待つ（approach がまだなら先に動かす） | あり |

@@ -28,10 +28,10 @@
 
 ### 2. 腰ピッチの初期姿勢
 
-- YAML `waist.pitch_deg`（曲げ始める角度）から `waist.step_deg`（既定 1°）ずつ、`waist.max_pitch_deg`（上限 10°）まで曲げる。どちらも 5〜10° の範囲外なら起動時に拒否する。
-- 各角度で止まったら、頭の D435i で `waist.look_s` の間箱を探す。箱の8隅が画像の縁から `waist.fov_margin_px` 以上内側に `waist.look_frames` 枚続けて写れば、その角度で止める（以後の作業中はその角度を保つ）。
-- バランス: 曲げている間と箱を探している間、`rt/lowstate` の IMU（pelvis）を見る。曲げ始める前からの roll / pitch の変化が `waist.max_tilt_change_deg`（既定 2°）、または角速度の大きさが `waist.max_gyro_rad_s`（既定 0.3 rad/s）を超えたら、バランスが取れていないとして、直前の安定していた角度へ戻して止める。
-- 上限まで曲げても箱が FOV に入らないとき、またはバランスで止めたときは、工程を止める（IK には進まない）。
+- YAML `waist.pitch_deg`（曲げ始める角度、既定 5°）まで曲げ、そこから `waist.search_speed_deg_s`（既定 1°/s）でゆっくり `waist.max_pitch_deg`（上限 10°）まで曲げる。どちらも 5〜10° の範囲外なら起動時に拒否する。
+- ゆっくり曲げている間、頭の D435i の毎フレームで箱の検出アルゴリズム（`BoxDetector`）を回す。検出アルゴリズムが箱を見つけた状態（TRACK / DETECT）が `waist.detect_frames`（既定 3）枚続いたら、そのときの腰の角度で止める（以後の作業中はその角度を保つ）。止める条件は検出アルゴリズムの出力だけで、箱の形や大きさの前提で見え方を判断しない（寸法の確認は detect の工程で行う）。
+- バランス: 曲げている間、`rt/lowstate` の IMU（pelvis）を見る。曲げ始める前からの roll / pitch の変化が `waist.max_tilt_change_deg`（既定 2°）、または角速度の大きさが `waist.max_gyro_rad_s`（既定 0.3 rad/s）を超えたら、バランスが取れていないとして、`waist.back_off_deg`（既定 1°）戻して止める。
+- 上限まで曲げても検出アルゴリズムが箱を見つけないとき、またはバランスで止めたときは、工程を止める（IK には進まない）。
 - `robot_io/g1_arm.py` の固定姿勢のうち、腰ピッチ（motor index 14）だけを目標値へ `waist.max_speed_deg_s` で動かす。腰 yaw と roll、右腕は計測値で固定する。
 - 腰が目標の ±`waist.tolerance_deg` に入り、`waist.settle_s` の間止まったら、初期姿勢の完了とする。
 - 腰を曲げるとカメラも動くが、IK は torso 座標で解くので（§3）、腰の角度は IK に入らない。
@@ -158,8 +158,8 @@
 | `perception.stable_frames` / `stable_tol_m` / `size_tol_m` / `desk_tol_m` | 5 / 0.005 / 0.008 / 0.015 | 箱の採用 |
 | `pick.pre_height_m` / `press_m` | 0.05 / 0.005 | 予備位置の高さ、押し込み量 |
 | `pick.clearance_m` / `table_margin_m` / `desk_extent_m` | 0.01 / 0.05 / 0.08 | approach の経路で箱・机との間に空ける距離、机の広さ（AprilTag から／タグがないとき） |
-| `waist.pitch_deg` / `max_pitch_deg` / `step_deg` | 5 / 10 / 1 | 腰を曲げ始める角度、上限、刻み |
-| `waist.look_s` / `look_frames` / `fov_margin_px` | 2.0 / 3 / 20 | 箱が FOV に入ったとみなす条件 |
+| `waist.pitch_deg` / `max_pitch_deg` / `search_speed_deg_s` | 5 / 10 / 1.0 | 腰を曲げ始める角度、上限、検出を回しながら曲げる速さ |
+| `waist.detect_frames` / `back_off_deg` | 3 / 1.0 | 検出が続いたら止める枚数、バランスが崩れたとき戻す角度 |
 | `waist.max_tilt_change_deg` / `max_gyro_rad_s` | 2.0 / 0.3 | バランスが取れていないとみなす IMU の変化 |
 | `pick.suction_wait_s` / `lift_m` / `fail_ratio` / `max_retries` / `observe_s` | 5.0 / 0.05 / 0.5 / 3 / 1.0 | 吸着と持上げの判定 |
 | `ik.max_residual_m` / `max_tilt_deg` / `joint_tol_rad` / `settle_s` | 0.005 / 10 / 0.02 / 0.5 | IK とゴール判定 |

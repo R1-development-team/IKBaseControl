@@ -37,24 +37,6 @@ class BoxView:
     def found(self):
         return self.status in ("TRACK", "DETECT")
 
-    def corners(self):
-        """箱の8隅（光学座標、m）。"""
-        signs = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)
-        return self.t + (signs * self.size / 2) @ self.R.T
-
-    def in_fov(self, K, image_wh, margin_px):
-        """箱の8隅がすべてカメラの前にあり、画像の縁から margin_px 以上内側に写るか。"""
-        if not self.found:
-            return False
-        p = self.corners()
-        if np.any(p[:, 2] <= .05):
-            return False
-        uv = (np.asarray(K, float) @ p.T).T
-        uv = uv[:, :2] / uv[:, 2:]
-        w, h = image_wh
-        return bool(np.all((uv[:, 0] >= margin_px) & (uv[:, 0] <= w - margin_px)
-                           & (uv[:, 1] >= margin_px) & (uv[:, 1] <= h - margin_px)))
-
 
 class BoxDetector:
     def __init__(self, cfg=None):

@@ -1,12 +1,14 @@
-"""posture の工程: 腰を曲げ始めの角度から少しずつ曲げ、頭のカメラ（D435i）の FOV に箱が収まったところで止める。
+"""posture の工程: 腰をゆっくり曲げながら箱の検出アルゴリズムを回し、検出が動いたところで止める。
 
-- `waist.pitch_deg` から `waist.step_deg` ずつ、`waist.max_pitch_deg`（上限 10°）まで曲げる。
-- 各角度で止まったら、`waist.look_s` の間カメラで箱を探す。箱の8隅が画像の縁から `waist.fov_margin_px`
-  以上内側に `waist.look_frames` 枚続けて写れば、その角度で止める。
-- 曲げている間と止まっている間、IMU（pelvis）を見る。曲げ始める前からの roll / pitch の変化が
-  `waist.max_tilt_change_deg` を超える、または角速度が `waist.max_gyro_rad_s` を超えたら、バランスが取れて
-  いないとして、直前の安定していた角度へ戻して止める。
-- 上限まで曲げても箱が見えない、またはバランスで止まったら、工程を止める（IK には進まない）。
+- まず `waist.pitch_deg`（曲げ始める角度）まで曲げる。
+- そこから `waist.search_speed_deg_s` でゆっくり `waist.max_pitch_deg`（上限 10°）まで曲げる。
+  その間、カメラの毎フレームで箱の検出アルゴリズム（BoxDetector）を回す。
+- 検出アルゴリズムが箱を見つけた状態（TRACK / DETECT）が `waist.detect_frames` 枚続いたら、
+  そのときの腰の角度で止める（箱の形や大きさの前提で、見え方を判断しない）。
+- 曲げている間、IMU（pelvis）を見る。曲げ始める前からの roll / pitch の変化が `waist.max_tilt_change_deg`
+  を超える、または角速度が `waist.max_gyro_rad_s` を超えたら、バランスが取れていないとして、
+  `waist.back_off_deg` だけ戻して止める。
+- 上限まで曲げても検出が動かない、またはバランスで止まったら、工程を止める（IK には進まない）。
 """
 import math
 import time
@@ -40,15 +42,15 @@ def balance_error(sample, base, w):
     return None
 
 
-def bend_to(ctx, pitch, base, check_balance=True):
-    """腰ピッチを pitch にして止まるまで待つ。バランスが崩れたら Unbalanced。"""
+def bend_to(ctx, pitch, base=None):
+    """腰ピッチを pitch にして止まるまで待つ。base を渡すとバランスを見る（崩れたら Unbalanced）。"""
     w, bridge = ctx.cfg["waist"], ctx.bridge
     bridge.set_targets(waist_pitch=pitch)
     settle = Settle(math.radians(w["tolerance_deg"]), w["settle_s"])
     deadline = time.monotonic() + w["timeout_s"]
     while True:
         now, sample = time.monotonic(), bridge.latest()
-        if check_balance:
+        if base is not None:
             why = balance_error(sample, base, w)
             if why:
                 raise Unbalanced(why)
@@ -60,33 +62,21 @@ def bend_to(ctx, pitch, base, check_balance=True):
         time.sleep(.02)
 
 
-def box_in_view(ctx, base):
-    """look_s の間カメラで箱を探し、FOV に look_frames 枚続けて収まったら True。"""
-    from perception.box_detector import BoxDetector
-    w = ctx.cfg["waist"]
-    camera, detector = ctx.camera(), BoxDetector()
-    streak, status, deadline = 0, "no frame", time.monotonic() + w["look_s"]
-    while time.monotonic() < deadline:
-        why = balance_error(ctx.bridge.latest(), base, w)
-        if why:
-            raise Unbalanced(why)
-        frame = camera.next(timeout=2.)
-        view = detector.update(frame.depth, cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY), frame.K, frame.stamp_ns)
-        wh = (frame.rgb.shape[1], frame.rgb.shape[0])
-        inside = view.in_fov(frame.K, wh, w["fov_margin_px"])
-        streak = streak + 1 if inside else 0
-        status = "FOV 内" if inside else ("見えるが FOV の縁にかかる" if view.found else view.status)
-        if streak >= w["look_frames"]:
-            return True, status
-    return False, status
+class DetectorWatch:
+    """カメラの毎フレームで箱の検出アルゴリズムを回し、見つけた状態が何枚続いたかを数える。"""
 
+    def __init__(self, ctx):
+        from perception.box_detector import BoxDetector
+        self.camera, self.detector = ctx.camera(), BoxDetector()
+        self.streak, self.status = 0, "no frame"
 
-def angles(start, top, step):
-    out, a = [], start
-    while a < top - 1e-9:
-        out.append(a)
-        a += step
-    return out + [top]
+    def update(self):
+        frame = self.camera.next(timeout=2.)
+        view = self.detector.update(frame.depth, cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY), frame.K,
+                                    frame.stamp_ns)
+        self.streak = self.streak + 1 if view.found else 0
+        self.status = view.status
+        return self.streak
 
 
 def run_posture(ctx):
@@ -100,7 +90,7 @@ def run_posture(ctx):
         report_posture(check, sample.waist)
         if not check.ok:
             raise RuntimeError(check.reason)
-    ctx.camera()  # カメラの購読を先に開く
+    watch = DetectorWatch(ctx)  # カメラの購読を先に開く
     bridge.acquire()
     deadline = time.monotonic() + UpperBody.RAMP_NS / 1e9 + 1.
     while not bridge.ready:  # 計測値のまま重みを上げる
@@ -108,27 +98,45 @@ def run_posture(ctx):
             raise RuntimeError(bridge.fault or "arm_sdk の重みが上がらない")
         time.sleep(.01)
     base = imu_baseline(bridge)
-    stable = sample.waist_pitch
-    for deg in angles(math.degrees(start), math.degrees(top), w["step_deg"]):
-        pitch = math.radians(deg)
-        try:
-            bend_to(ctx, pitch, base)
-            stable = pitch
-            seen, status = box_in_view(ctx, base)
-        except Unbalanced as exc:
-            print("[posture] %.1f° でバランスが取れない（%s）。%.1f° に戻して止める"
-                  % (deg, exc, math.degrees(stable)))
-            bend_to(ctx, stable, base, check_balance=False)
-            ctx.posture_done = True  # 腰は安定した角度で保持している
-            raise RuntimeError("バランスが取れる範囲で箱が FOV に入らない。箱を手前に置くか、"
-                               "max_tilt_change_deg / max_gyro_rad_s を見直す")
-        print("[posture] 腰ピッチ %.1f°: 箱 %s" % (deg, status))
-        if seen:
-            ctx.posture_done = True
-            ctx.posture_pitch = pitch
-            print("[posture] 完了: 腰ピッチ %.2f°（箱が頭のカメラの FOV に入った）"
-                  % math.degrees(bridge.latest().waist_pitch))
-            return
+    back = math.radians(w["back_off_deg"])
+    try:
+        bend_to(ctx, start, base)
+        print("[posture] %.1f° から %.1f°/s でゆっくり曲げながら、箱の検出を回す"
+              % (math.degrees(start), w["search_speed_deg_s"]))
+        speed, t0, last_print = math.radians(w["search_speed_deg_s"]), time.monotonic(), 0.
+        while True:
+            target = min(top, start + speed * (time.monotonic() - t0))
+            bridge.set_targets(waist_pitch=target)
+            why = balance_error(bridge.latest(), base, w)
+            if why:
+                raise Unbalanced(why)
+            if watch.update() >= w["detect_frames"]:
+                break
+            now = time.monotonic()
+            if now - last_print > 1.:
+                print("[posture] 腰ピッチ %.1f°: 検出 %s" % (math.degrees(bridge.latest().waist_pitch), watch.status))
+                last_print = now
+            if target >= top and abs(bridge.latest().waist_pitch - top) < math.radians(w["tolerance_deg"]):
+                # 上限で止まってからも、少しの間だけ検出を待つ
+                hold = time.monotonic() + w["settle_s"] + 1.
+                while time.monotonic() < hold and watch.update() < w["detect_frames"]:
+                    pass
+                if watch.streak >= w["detect_frames"]:
+                    break
+                ctx.posture_done = True
+                raise RuntimeError("上限 %.1f° まで曲げても箱の検出が動かない（%s）。IK には進まない"
+                                   % (math.degrees(top), watch.status))
+    except Unbalanced as exc:
+        now_pitch = bridge.latest().waist_pitch
+        safe = max(sample.waist_pitch, now_pitch - back)  # 曲げ始める前の角度より戻さない
+        print("[posture] %.1f° でバランスが取れない（%s）。%.1f° に戻して止める"
+              % (math.degrees(now_pitch), exc, math.degrees(safe)))
+        bend_to(ctx, safe)
+        ctx.posture_done = True
+        raise RuntimeError("バランスが取れる範囲で箱の検出が動かない。IK には進まない")
+    pitch = bridge.latest().waist_pitch  # 検出が動いた角度で止める
+    bend_to(ctx, pitch, base)
     ctx.posture_done = True
-    raise RuntimeError("上限 %.1f° まで曲げても箱が FOV に入らない。箱の位置を見直す（IK には進まない）"
-                       % math.degrees(top))
+    ctx.posture_pitch = pitch
+    print("[posture] 完了: 腰ピッチ %.2f°（箱の検出が %d 枚続いた: %s）"
+          % (math.degrees(bridge.latest().waist_pitch), watch.streak, watch.status))

@@ -12,11 +12,10 @@ arm:                     # 左腕
 
 waist:
   pitch_deg: 5.0         # 曲げ始める角度（関節角の絶対値）。5〜10 以外は拒否
-  max_pitch_deg: 10.0    # ここまで step_deg ずつ曲げ、箱が頭のカメラの FOV に入ったところで止める
-  step_deg: 1.0
-  look_s: 2.0            # 各角度で箱を探す時間
-  look_frames: 3         # 箱がこの枚数続けて FOV（縁から fov_margin_px 内側）に収まれば見えたとする
-  fov_margin_px: 20
+  max_pitch_deg: 10.0    # pitch_deg からここまでゆっくり曲げ、箱の検出アルゴリズムが動いたところで止める
+  search_speed_deg_s: 1.0  # 検出を回しながら曲げる速さ
+  detect_frames: 3       # 検出（TRACK / DETECT）がこの枚数続いたら止める
+  back_off_deg: 1.0      # バランスが崩れたとき戻す角度
   max_tilt_change_deg: 2.0   # バランス: 曲げ始める前からの IMU の roll / pitch の変化の上限
   max_gyro_rad_s: 0.3        # バランス: IMU の角速度の上限
   kp: 60.0

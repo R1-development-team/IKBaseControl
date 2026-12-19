@@ -9,20 +9,20 @@
 - **AND** `controller` と `perception` は互いを import しない
 
 ### Requirement: Waist-pitch initial posture
-システムは作業の開始前に、`rt/arm_sdk` で `waist_pitch_joint` を `waist.pitch_deg` から少しずつ前に曲げ、頭のカメラの FOV に箱が収まった角度で止め、作業中その角度を保たなければならない (SHALL)。曲げるのは `waist.max_pitch_deg`（上限 10°）まで、かつバランスが取れている範囲でなければならない (SHALL)。
+システムは作業の開始前に、`rt/arm_sdk` で `waist_pitch_joint` を `waist.pitch_deg` からゆっくり前に曲げながら箱の検出アルゴリズムを回し、検出が動いた角度で止め、作業中その角度を保たなければならない (SHALL)。曲げるのは `waist.max_pitch_deg`（上限 10°）まで、かつバランスが取れている範囲でなければならない (SHALL)。
 
-#### Scenario: 箱が FOV に入るまで曲げる
+#### Scenario: 箱の検出が動くまでゆっくり曲げる
 - **WHEN** `waist.pitch_deg` と `waist.max_pitch_deg` が 5〜10° の範囲にあり、機体の状態が新しい
-- **THEN** 腰ピッチを `waist.step_deg` ずつ速度上限内で曲げ、腰 yaw と roll、右腕は計測値のまま固定する
-- **AND** 各角度で ±`waist.tolerance_deg` に `waist.settle_s` の間とどまった後、箱の8隅が画像の縁から `waist.fov_margin_px` 以上内側に `waist.look_frames` 枚続けて写ったら、その角度を初期姿勢とする
+- **THEN** `waist.pitch_deg` まで曲げた後、`waist.search_speed_deg_s` でゆっくり曲げながら毎フレーム箱の検出アルゴリズムを回し、腰 yaw と roll、右腕は計測値のまま固定する
+- **AND** 検出アルゴリズムが箱を見つけた状態が `waist.detect_frames` 枚続いたら、その角度で止めて初期姿勢とする（箱の形や大きさの前提で見え方を判断しない）
 
-#### Scenario: 上限まで曲げても箱が FOV に入らない
-- **WHEN** `waist.max_pitch_deg` まで曲げても、箱が FOV に収まらない
+#### Scenario: 上限まで曲げても検出が動かない
+- **WHEN** `waist.max_pitch_deg` まで曲げても、検出アルゴリズムが箱を見つけない
 - **THEN** その角度で腰を保持したまま工程を止め、IK には進まない
 
 #### Scenario: バランスが取れない
 - **WHEN** 曲げている間または箱を探している間に、IMU の roll / pitch が曲げ始める前から `waist.max_tilt_change_deg` を超えて変わる、または角速度が `waist.max_gyro_rad_s` を超える
-- **THEN** それ以上曲げず、直前の安定していた角度へ戻して工程を止め、IK には進まない
+- **THEN** それ以上曲げず、`waist.back_off_deg` 戻して工程を止め、IK には進まない
 
 #### Scenario: 範囲外の設定
 - **WHEN** `waist.pitch_deg` または `waist.max_pitch_deg` が 5〜10° の範囲外である
