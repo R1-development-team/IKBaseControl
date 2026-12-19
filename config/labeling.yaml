@@ -1,0 +1,136 @@
+# 右手の荷札貼りシーケンスの設定。角度は deg、長さは m、時間は s。
+# 値は openspec/changes/add-right-hand-labeling-sequence/design.md §11 の既定値。現場で調整する。
+robot:
+  interface: eth0        # G1 につながる NIC
+  domain: 0
+  mode_machine: 5        # 起動時に実機の値と照合する
+
+arm:                     # 右腕
+  kp: 60.0
+  kd: 1.5
+  max_speed_rad_s: 0.2
+
+waist:                   # IKBaseControl と同じ posture（箱の検出が動くまでゆっくり曲げる。上限 10°）
+  pitch_deg: 5.0         # 曲げ始める角度（関節角の絶対値）。5〜10 以外は拒否
+  max_pitch_deg: 10.0    # pitch_deg からここまでゆっくり曲げ、箱の検出アルゴリズムが動いたところで止める
+  search_speed_deg_s: 1.0  # 検出を回しながら曲げる速さ
+  detect_frames: 3       # 検出（TRACK / DETECT）がこの枚数続いたら止める
+  back_off_deg: 1.0      # バランスが崩れたとき戻す角度
+  max_tilt_change_deg: 2.0   # バランス: 曲げ始める前からの IMU の roll / pitch の変化の上限
+  max_gyro_rad_s: 0.3        # バランス: IMU の角速度の上限
+  kp: 60.0
+  kd: 1.5
+  max_speed_deg_s: 3.0
+  tolerance_deg: 0.5
+  settle_s: 1.0
+  timeout_s: 15.0
+
+box_class:
+  stub: A                # A / B / C / excluded。--box-class で上書きする
+
+hand:                    # 右手の荷札ハンド（labeler_hand_esp32 v2）
+  port: /dev/right_hand
+  identify_timeout_s: 3.0
+  home_timeout_s: 8.0
+  T_tcp_H: null          # TCP → H（ゲル面の中央）。null なら CAD の値（z まわり −90°、z −0.745 mm、xy は TCP と同じ）
+
+camera:                  # 頭部 RealSense（現場の topic 名に合わせる）
+  rgb_topic: /camera/camera/color/image_raw
+  depth_topic: /camera/camera/aligned_depth_to_color/image_raw   # RGB に位置合わせした 16UC1 mm
+  info_topic: /camera/camera/color/camera_info
+  nominal_fx: 615.0      # カメラがないとき（--offline など）の確認用の内部パラメーター
+  nominal_size: [640, 480]
+
+tf:
+  source: tf             # tf: ROS の tf から取る / urdf: tf が無いとき URDF と rt/lowstate の腰角度で計算
+  torso_frame: torso_link
+  pelvis_frame: pelvis
+  camera_frame: ""       # 空なら画像の header.frame_id を使う
+
+labels:
+  stack_order: [A, B, C]         # torso の y の大きい順（ロボットから見て左から）
+  roi: [0, 0, 640, 480]          # 画素の矩形 [x0, y0, x1, y1]。現場で設定
+  size_m: [0.060, 0.090]
+  size_tol_m: 0.008
+  max_stack_m: 0.03
+  stable_frames: 5
+  stable_tol_m: 0.005
+  preferred_yaw_deg: 0.0         # torso の x 軸から測った長辺の向き（0〜45）
+  desk_z_pelvis_m: -0.07         # 机の面の pelvis z。実測まで仮（IKBaseControl scripts/measure_pelvis_height.py）
+  desk_edge_x_m: 0.10            # 机の手前の縁の pelvis x。現場で測る（これより手前は机とみなさない）
+  binary_threshold: 0            # 0 なら大津の二値化
+  min_area_px: 400
+  timeout_s: 20.0
+  # --check-ik --offline で仮定する山の中心（pelvis の x, y）。実機では検出した位置を使う（山は右手が届いて画角に入る範囲に置く）
+  workspace: [[0.36, 0.02], [0.36, -0.07], [0.36, -0.16]]   # 台 10 cm で、腰 5° と 10° の両方で届いて写る範囲 x 0.28〜0.40、y +0.08〜−0.16 の中。間隔 9 cm
+  offline_stack_m: 0.01          # オフラインで仮定する山の厚み
+  offline_platform_m: 0.10       # オフラインで仮定する台の高さ（台は既知のデータとして持たない。実機では山の上面を depth で測る）
+  support_margin_m: 0.01         # 山の下の台を、山の外形をこれだけ広げて机まで続く柱とみなす（干渉の確認）
+
+marker:                  # 右手のカバーの ArUco マーカー
+  dictionary: DICT_4X4_50
+  size_m: 0.02           # 20 mm のシール
+  # right_ejector_tcp ← マーカー（OpenCV のマーカー座標）。g1_hand_assembly の CAD
+  # Source/SC064/Ejector_B (1).scasm の ArUco_4x4_50_ID7_REF / ID10_REF（印刷面は押し板の上、+z 向き）から。
+  # T_marker_H は T_tcp_H から計算する。null なら補正を行わない
+  T_tcp_marker:
+    7:  [[0, -1, 0, 0.01575], [1, 0, 0, -0.0235], [0, 0, 1, 0.039555], [0, 0, 0, 1]]
+    10: [[0, -1, 0, 0.01575], [1, 0, 0,  0.0235], [0, 0, 1, 0.039555], [0, 0, 0, 1]]
+  frames: 10
+  timeout_s: 2.0
+  max_iters: 3
+  converge_deg: 1.0
+  converge_m: 0.002
+
+take:
+  wait_height_m: 0.10    # 待機位置は予備位置からこの高さだけ上
+  standoff_m: 0.005      # 予備位置: ゲル面を山の上面のこれだけ上に IK で合わせる
+  stroke_m: 0.008        # そこから垂直に下ろす量（standoff を超えた分だけ押し当てる）
+  hold_s: 0.5
+  lift_m: 0.05
+  speed_ratio: 0.25      # 押し付けと持上げの速さ（arm.max_speed_rad_s に対する比）
+
+perception:              # 箱の認識（IKBaseControl の detect と同じ）
+  timeout_s: 20.0
+  box_size_m: [0.125, 0.125, 0.125]
+  stable_frames: 5
+  stable_tol_m: 0.005
+  size_tol_m: 0.008
+  desk_tol_m: 0.015
+
+attach:
+  box_region: [0.25, 0.13]   # 箱の上面中央（pelvis の x, y）。腰 5° と 10° の両方で届いて写る範囲（x 0.24〜0.30 では y +0.16 まで）の中で、山 A の柱から離す
+  box_yaw_deg: 0.0
+  standoff_m: 0.005      # 予備位置: ゲル面を箱の上面のこれだけ上に IK で合わせる
+  stroke_m: 0.008        # そこから垂直に下ろす量
+  hold_s: 1.0
+  lift_m: 0.08
+  raise_step_m: 0.05     # 待機位置の間で干渉するとき上げる量
+  raise_max_m: 0.15
+
+capture:                 # 要所ごとに撮る画像（runs/<時刻>/<箱の判定>_<番号>_<時点>_<i>.png）
+  frames: 3              # 1つの時点で撮る枚数
+  interval_s: 0.2
+
+ik:
+  max_residual_m: 0.005  # H の位置の許容誤差 [m]
+  max_tilt_deg: 5.0      # 押し当ての許容角度（トリモチ面を荷札・箱の上面に平行に押し当てる）
+  max_yaw_deg: 5.0       # 荷札の長辺の向きの許容誤差（山の長辺・箱の辺に対して）
+  joint_tol_rad: 0.02
+  settle_s: 0.5
+
+labeling:
+  clearance_m: 0.01
+
+sim:                     # runtime.run_label --sim の簡易シミュレータ（sim/）。実機では使わない
+  label_thickness_m: 0.001       # 荷札の厚紙（60 × 90 mm）
+  velcro_diameter_m: 0.02        # 荷札の裏の中央の面ファスナー（山では下向き）
+  velcro_thickness_m: 0.003
+  box_velcro_thickness_m: 0.003  # 箱の上面中央の面ファスナー（仮）
+  labels_per_stack: 3            # 山1つの枚数（1枚 = 厚紙 + 面ファスナー = 4 mm）
+  platform_margin_m: 0.03       # 台（3つの山で1つ）は山の外形をこれだけ広げた板。高さは labels.offline_platform_m
+  pick_press_m: 0.001            # 取る: ゲル面が最上段の印刷面よりこれだけ下に入ったら付く
+  release_press_m: 0.001         # 貼る: 荷札の面ファスナーが箱の面ファスナーよりこれだけ下に入ったら移る
+  max_offset_m: 0.01             # 取る・貼るの、中心の水平のずれの上限
+  max_tilt_deg: 5.0              # 取る・貼るの、ゲル面の傾きの上限（ik.max_tilt_deg と同じ）
+  rate_hz: 200

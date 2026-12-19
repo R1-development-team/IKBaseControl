@@ -1,4 +1,4 @@
-"""重い計画（approach の経路と干渉の確認、提示の IK）を別プロセスで解く。approach の候補は並列に解く。
+"""重い計画（approach の経路と干渉の確認、提示の IK、荷札貼りの右手の経路）を別プロセスで解く。候補は並列に解く。
 
 同じプロセスで解くと、scipy / numpy の計算が GIL を長く握り、rt/lowstate を受け取るスレッドが
 100 ms 以上止まって G1Bridge が fault になる（計測で最大 114 ms）。別プロセスなら止まらない。
@@ -11,7 +11,12 @@ from concurrent.futures import ProcessPoolExecutor
 _POOL = None
 
 
-def _ready():
+def _ready(label_raw=None):
+    if label_raw is not None:  # 荷札貼り（runtime/run_label.py）: 右手の IK の一様サンプルの表を作っておく
+        import numpy as np
+        from . import plans
+        plans.ik(label_raw).seeds(np.eye(4))
+        return True
     import controller.pick  # noqa: F401
     import controller.present  # noqa: F401
     controller.pick.arm_shape()
@@ -31,9 +36,9 @@ def pool():
     return _POOL
 
 
-def start():
-    """arm_sdk を握る前に、計画用のプロセスを起こして import を済ませる。"""
-    futures = [pool().submit(_ready) for _ in range(workers())]
+def start(label_raw=None):
+    """arm_sdk を握る前に、計画用のプロセスを起こして import を済ませる。荷札貼りは labeling.yaml の dict を渡す。"""
+    futures = [pool().submit(_ready, label_raw) for _ in range(workers())]
     return all(f.result() for f in futures)
 
 

@@ -87,11 +87,11 @@ class G1Bridge:
         with self._lock:
             return bool(self.body and self.body.ready and not self._release and not self.fault)
 
-    def set_targets(self, arm=None, waist_pitch=None):
+    def set_targets(self, arm=None, waist_pitch=None, right_arm=None):
         with self._lock:
             if self.fault:
                 raise RuntimeError(self.fault)
-            self.body.set_targets(arm=arm, waist_pitch=waist_pitch)
+            self.body.set_targets(arm=arm, waist_pitch=waist_pitch, right_arm=right_arm)
 
     def release(self):
         """重みを徐々に 0 にして手放す。"""

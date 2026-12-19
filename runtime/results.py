@@ -6,7 +6,27 @@ import time
 import numpy as np
 
 
-LATEST = Path(__file__).resolve().parents[1] / "runs/latest"
+ROOT = Path(__file__).resolve().parents[1]
+LATEST = ROOT / "runs/latest"
+HOME = ROOT / "assets/g1/g1_home.json"
+
+
+def encode(x):
+    return x.tolist() if isinstance(x, np.ndarray) else (float(x) if isinstance(x, np.floating) else str(x))
+
+
+def run_dir():
+    """runs/<時刻>/ を作る（画像と result.json を置く）。"""
+    d = ROOT / "runs" / time.strftime("%Y%m%d-%H%M%S")
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def save_result(d, data):
+    path = Path(d) / "result.json"
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=encode))
+    print("結果を保存: %s" % path)
+    return path
 
 
 def save(stage, data, root=LATEST):
@@ -14,7 +34,7 @@ def save(stage, data, root=LATEST):
     data = dict(data, stage=stage, saved_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
     path = root / ("%s.json" % stage)
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False,
-                               default=lambda x: x.tolist() if isinstance(x, np.ndarray) else str(x)))
+                               default=encode))
     print("[%s] 結果を保存: %s" % (stage, path))
     return path
 

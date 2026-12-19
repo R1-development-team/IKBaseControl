@@ -1,7 +1,7 @@
 """G1 EDU 29DoF の上半身を rt/arm_sdk で指令するための、通信を含まない部分。
 
 box_picking_R1 7584484 robot_io/g1_arm.py を元に、腰ピッチも目標を持てるようにした。
-腰 yaw・roll と右腕は、最初に受け取った計測値のまま固定する。
+腰 yaw・roll と、目標を与えていない腕は、最初に受け取った計測値のまま固定する。
 """
 import math
 from dataclasses import dataclass
@@ -17,6 +17,7 @@ G1_MODES = (2, 5, 11, 13, 15, 18)
 MAX_AGE_NS = 100_000_000
 _PITCH = UPPER.index(WAIST_PITCH)
 _LEFT = tuple(UPPER.index(i) for i in LEFT_ARM)
+_RIGHT = tuple(UPPER.index(i) for i in RIGHT_ARM)
 
 
 def _finite(x):
@@ -39,6 +40,10 @@ class G1Sample:
     @property
     def arm(self):
         return tuple(self.upper[i] for i in _LEFT)
+
+    @property
+    def right_arm(self):
+        return tuple(self.upper[i] for i in _RIGHT)
 
     @property
     def waist_pitch(self):
@@ -86,27 +91,37 @@ class UpperBody:
     """新しい計測1つにつき LowCmd を1つ作る。重みは RAMP_NS かけて上げ下げする。"""
     RAMP_NS = 2_000_000_000
 
-    def __init__(self, control, arm_bounds, waist_pitch_bounds):
+    def __init__(self, control, arm_bounds, waist_pitch_bounds, right_bounds=None):
         self.control = control
-        self.arm_bounds = arm_bounds  # ((lo...), (hi...))
+        self.arm_bounds = arm_bounds  # 左腕 ((lo...), (hi...))
+        self.right_bounds = right_bounds  # 右腕。None なら右腕は指令しない
         self.pitch_bounds = waist_pitch_bounds
         self.cmd_q = None
         self.last_ns = None
         self.blend_ns = 0
         self.arm_target = None
+        self.right_target = None
         self.pitch_target = None
 
     @property
     def ready(self):
         return self.blend_ns == self.RAMP_NS
 
-    def set_targets(self, arm=None, waist_pitch=None):
+    @staticmethod
+    def _checked(q, bounds, side):
+        q = tuple(float(x) for x in q)
+        if bounds is None:
+            raise ValueError("%sの可動範囲が設定されていない" % side)
+        lo, hi = bounds
+        if len(q) != 7 or any(not (_finite(x) and l <= x <= h) for x, l, h in zip(q, lo, hi)):
+            raise ValueError("%sの目標が URDF の可動範囲外" % side)
+        return q
+
+    def set_targets(self, arm=None, waist_pitch=None, right_arm=None):
         if arm is not None:
-            arm = tuple(float(x) for x in arm)
-            lo, hi = self.arm_bounds
-            if len(arm) != 7 or any(not (_finite(x) and l <= x <= h) for x, l, h in zip(arm, lo, hi)):
-                raise ValueError("左腕の目標が URDF の可動範囲外")
-            self.arm_target = arm
+            self.arm_target = self._checked(arm, self.arm_bounds, "左腕")
+        if right_arm is not None:
+            self.right_target = self._checked(right_arm, self.right_bounds, "右腕")
         if waist_pitch is not None:
             lo, hi = self.pitch_bounds
             if not (_finite(waist_pitch) and lo <= waist_pitch <= hi):
@@ -134,6 +149,8 @@ class UpperBody:
             moves = []
             if self.arm_target is not None:
                 moves += [(i, g, c.arm_speed) for i, g in zip(_LEFT, self.arm_target)]
+            if self.right_target is not None:
+                moves += [(i, g, c.arm_speed) for i, g in zip(_RIGHT, self.right_target)]
             if self.pitch_target is not None:
                 moves.append((_PITCH, self.pitch_target, c.waist_speed))
             for i, goal, speed in moves:

@@ -31,7 +31,11 @@ class Config:
 
 def load(path=DEFAULT):
     with open(str(path), encoding="utf-8") as f:
-        raw = yaml.safe_load(f)
+        return from_raw(yaml.safe_load(f))
+
+
+def from_raw(raw, cls=Config):
+    """dict から Config を作る（計画用の別プロセスにも dict で渡せるように）。"""
     pitch = raw["waist"]["pitch_deg"]
     if not PITCH_RANGE_DEG[0] <= pitch <= PITCH_RANGE_DEG[1]:
         raise ValueError("waist.pitch_deg=%r は %s〜%s° の範囲外" % ((pitch,) + PITCH_RANGE_DEG))
@@ -44,4 +48,4 @@ def load(path=DEFAULT):
                         arm_speed=float(arm["max_speed_rad_s"]),
                         waist_kp=float(waist["kp"]), waist_kd=float(waist["kd"]),
                         waist_speed=math.radians(float(waist["max_speed_deg_s"])))
-    return Config(raw, control)
+    return cls(raw, control)

@@ -20,7 +20,7 @@ SUCTION_DEVICE, LABELER_DEVICE = "suction_hand_esp32", "labeler_hand_esp32"
 BAUD = 115200
 TELEPLOT_KEYS = (">current_avg_A:", ">state:", ">pump_state:", ">valve_state:", ">bldc_speed_pct:",
                  ">enc_rpm:", ">enc_count:", ">motor_relative_deg:", ">spindle_relative_deg:")
-ID_LINE = re.compile(r"ID,R,LABELER,1,([0-9A-Fa-f]{8}),([0-9]{1,3})")
+ID_LINE = re.compile(r"ID,R,LABELER,([12]),([0-9A-Fa-f]{8}),([0-9]{1,3})")  # ファームの版 1 と 2
 # The labeler protocol limits a line to 128 bytes including LF.
 MAX_LINE = 128
 
@@ -39,6 +39,7 @@ class Identity:
     device: str
     boot: Optional[str] = None
     servo_id: Optional[int] = None
+    version: Optional[int] = None  # 右手のファームの版
 
 
 def classify(line: str) -> Optional[Identity]:
@@ -47,9 +48,9 @@ def classify(line: str) -> Optional[Identity]:
         return Identity(LEFT, SUCTION_DEVICE)
     match = ID_LINE.fullmatch(line)
     if match:
-        sid = int(match.group(2))
+        sid = int(match.group(3))
         if sid <= 253:
-            return Identity(RIGHT, LABELER_DEVICE, match.group(1).upper(), sid)
+            return Identity(RIGHT, LABELER_DEVICE, match.group(2).upper(), sid, int(match.group(1)))
     return None
 
 

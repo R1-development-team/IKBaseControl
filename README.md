@@ -59,9 +59,42 @@ python scripts/test_dummy_grasp.py --until return         # 提示・4面の撮�
 
 `--until` の工程まで動かすと、姿勢を保持したまま止まる。Enter で `arm_sdk` を徐々に手放す。外部の非常停止を手元に置いて実行すること。
 
+## 荷札貼りのシーケンス（右手）
+
+箱検査で置いた箱に、右手の荷札ハンドで荷札を1枚取って貼る。入口は `runtime/run_label.py`、設定は `config/labeling.yaml`、設計は [openspec/changes/add-right-hand-labeling-sequence](openspec/changes/add-right-hand-labeling-sequence/)。右手の CAD は [g1_hand_assembly](https://github.com/R1-development-team/g1_hand_assembly) の `Source/SC064/Ejector_B (1).scasm`（ゲル面とマーカーの位置をここから取った）。
+
+工程は `posture` → `label_detect` → `label_take` → `box_detect` → `label_attach`。posture は箱検査と同じもの。どの工程も単独で動かせ、前の工程の結果は `runs/latest/<工程>.json` に torso と pelvis の両方の座標で保存される（単独で動かすときは、いまの tf で torso 座標に直す）。
+
+```bash
+python -m runtime.run_label --check-ik --offline --until label_attach   # 実機なしで IK・干渉・画角を確認
+python -m runtime.run_label --until label_attach --box-class A         # 最初から最後まで
+python scripts/labeling/3_label_take.py                # label_take だけ（scripts/labeling/1_posture.py 〜 5_label_attach.py）
+python scripts/labeling/3_label_take.py --check-ik     # 動かさずに確認
+python scripts/labeling/check_reach.py                 # 腰 5, 7.5, 10° の、届く範囲と画角の地図
+python scripts/measure_pelvis_height.py                # 立った姿勢の pelvis の高さと机の pelvis z（読むだけ）
+python -m runtime.run_label --sim --until label_attach --box-class A   # 簡易シミュレータで一本通す
+```
+
+- 取る・貼るは同じ動き: ゲル面を面（山の上面、箱の上面）の `standoff_m`（5 mm）上へ IK で水平に合わせ、そこから垂直に `stroke_m`（8 mm）下ろして押し当て、持ち上げる。荷札や面ファスナーの厚さは数えない。
+- 荷札は 60 × 90 mm、厚さ 1 mm の厚紙で、裏の中央に直径 2 cm くらい、厚さ 3 mm の面ファスナーが貼ってある。山では印刷面が上で面ファスナーが下。
+- `--sim` は運動学だけの簡易シミュレータ（`sim/`）。工程のコードはそのまま通し、頭部カメラの RGB と depth を合成して山を検出する。吸着はルールで扱う（ゲル面が最上段に 1 mm 入れば付く、荷札の面ファスナーが箱の面ファスナーに 1 mm 入れば移る。傾き 5° と中心のずれ 10 mm まで）。posture は検出を待たず、箱の姿勢は真値、マーカーの補正はしない。結果は `runs/sim-<時刻>/`（画像と、取った・貼ったときのずれ・押し込みの量）。
+- 箱の判定はスタブ（`--box-class`、なければ `box_class.stub`）。`excluded` なら、`rt/arm_sdk` も右手のシリアルも開かずに終わる。
+- 指令する工程は、腰が曲がっていなければ先に `posture` を行う。途中で止めたときは、Enter で通った経路を逆にたどって右手を開始姿勢へ戻す。
+- 要所ごとに頭部カメラの画像を `runs/<時刻>/<箱の判定>_<時点>_<i>.png` に `capture.frames` 枚保存する。
+- 荷札の山と箱は、右手が届き、頭部カメラに写る範囲に置く。山の位置は決め打ちせず、検出した位置へ右手を伸ばす。腰は posture で 5〜10° のどこかに止まるので、両方で満たす範囲は次のとおり（pelvis 座標。x は前、y は左。机は床から 72 cm、pelvis z −0.07 m と仮定）。
+
+  | 置く物 | 置いてよい範囲 |
+  | --- | --- |
+  | 荷札の山（高さ 10 cm 前後の台に載せる。長辺を前向き） | x 0.28〜0.40 m、y +0.08〜−0.16 m。山の間隔は 9 cm ほど |
+  | 箱（机の上） | 上面中央が x 0.24〜0.38 m、y −0.08〜+0.12 m（x 0.30 m より手前なら +0.16 m まで）。山の台から離す |
+
+  机に平置きすると、手前は画像の下に外れ、奥は手が届かず、3つの山が並ばない。台や机の高さが変わったら `scripts/labeling/check_reach.py --height <机から山の上面まで>` で確かめ直す。label_detect は、検出した山ごとに右手が届くかを表示する。
+- 実機で決める値は、`config/labeling.yaml` で「実測」「現場で設定」と書かれている項目（机の pelvis z、ROI、`stroke_m`、`hold_s` など）。
+
 ## 試験
 
 ```bash
 python3.8 -m venv .venv && .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m pytest -q tests
+.venv/bin/python -m pytest -q tests            # 荷札貼りの時間のかかる確認も含む
+.venv/bin/python -m pytest -q -m "not slow" tests
 ```
