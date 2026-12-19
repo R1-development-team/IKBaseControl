@@ -17,7 +17,11 @@ Unitree G1 EDU 29DoF で、机上の箱を左手の上面吸着で持ち上げ�
 python -m runtime.run_g1 --check-ik --offline --until posture   # DDS につながず、立ち姿勢の記録で確認
 python -m runtime.run_g1 --check-ik --until posture             # 実機の状態を読むだけ（指令しない）
 python -m runtime.run_g1 --until posture                        # 実機で腰を曲げて保持
+python -m runtime.run_g1 --check-ik --until detect              # 腰は動かさず、箱の認識だけ（ROS 2 環境で）
+python -m runtime.run_g1 --until detect                         # 腰を曲げてから箱を認識
 ```
+
+detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の `camera` の topic 名と、`tf` のフレーム名を現場に合わせる。tf が使えないときは `tf.source: urdf` にすると、URDF と `rt/lowstate` の腰角度から計算する。
 
 `--until` の工程まで動かすと、姿勢を保持したまま止まる。Enter で `arm_sdk` を徐々に手放す。外部の非常停止を手元に置いて実行すること。
 

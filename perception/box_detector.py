@@ -1,0 +1,56 @@
+"""RGB-D の1フレームから、head_optical 座標の箱と机を出す。ロボットは動かさない。"""
+from dataclasses import dataclass
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
+
+import numpy as np
+import yaml
+
+from .camera_tracker import CameraTracker
+
+CONFIG = Path(__file__).resolve().parents[1] / "config/perception.yaml"
+
+
+def load_estimator(path=CONFIG):
+    with open(str(path), encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    cfg = SimpleNamespace(**data["box"], **data["estimator"])
+    cfg.detect_gate_mm = getattr(cfg, "detect_gate_mm", cfg.gate_mm)
+    return cfg
+
+
+@dataclass(frozen=True)
+class BoxView:
+    """長さは m、座標は head_optical。"""
+    status: str  # TRACK / DETECT / SEARCH / SIZE REJECTED
+    message: str
+    R: Optional[np.ndarray] = None  # 列が箱の軸
+    t: Optional[np.ndarray] = None  # 箱の中心
+    size: Optional[np.ndarray] = None  # R の列の順の辺の長さ
+    desk_normal: Optional[np.ndarray] = None  # 机の法線（カメラ側を向く）
+    desk_offset: Optional[float] = None  # normal·x = offset
+    desk_source: str = "disabled"  # apriltag / depth / disabled
+
+    @property
+    def found(self):
+        return self.status in ("TRACK", "DETECT")
+
+
+class BoxDetector:
+    def __init__(self, cfg=None):
+        self.tracker = CameraTracker(cfg or load_estimator())
+
+    def update(self, depth_mm, gray, K, stamp_ns):
+        status, message = self.tracker.update(depth_mm, gray, np.asarray(K, float), stamp_ns)
+        tr, plane = self.tracker.tracker, self.tracker.plane
+        normal = offset = None
+        if plane is not None:
+            normal, offset = np.asarray(plane[0], float), float(plane[1]) / 1000.
+        if status not in ("TRACK", "DETECT"):
+            return BoxView(status, message, desk_normal=normal, desk_offset=offset,
+                           desk_source=self.tracker.plane_source)
+        # cuboid_tracker の R は箱→カメラの回転（box_corners: p = R·(s·half) + t）
+        R = np.asarray(tr.R, float)
+        return BoxView(status, message, R, np.asarray(tr.t, float) / 1000., 2 * np.asarray(tr.half, float) / 1000.,
+                       normal, offset, self.tracker.plane_source)

@@ -1,0 +1,57 @@
+"""detect の工程: 箱を3次元で認識し、torso 座標で採用する。ロボットは動かさない。"""
+import time
+
+import cv2
+import numpy as np
+
+from controller.box_frame import Acceptance, box_in_torso
+from perception.box_detector import BoxDetector
+
+
+def desk_height(view, T_torso_optical, up):
+    """机の平面上の点の、torso 座標での高さ（up 方向）。"""
+    p_opt = view.desk_normal * view.desk_offset
+    p = T_torso_optical[:3, :3] @ p_opt + T_torso_optical[:3, 3]
+    return float(p @ up)
+
+
+def run_detect(ctx):
+    cfg = ctx.cfg["perception"]
+    camera, frames = ctx.camera(), ctx.frames()
+    detector = BoxDetector()
+    expected = np.asarray(cfg["box_size_m"], float)
+    acc = Acceptance(cfg, expected)
+    deadline, last_print, checked_tf = time.monotonic() + cfg["timeout_s"], 0., False
+    why = "no frame"
+    while True:
+        if time.monotonic() > deadline:
+            raise RuntimeError("箱を採用できない（%s）" % why)
+        frame = camera.next(timeout=2.)
+        try:
+            T_opt, T_pel = frames.at(frame)
+        except Exception as exc:
+            if not checked_tf:
+                print("[detect] tf を取得できない: %s\n利用できるフレーム:\n%s" % (exc, camera.frames()))
+                checked_tf = True
+            why = "tf"
+            continue
+        if not checked_tf:
+            print("[detect] tf OK: %s ← %s, %s ← %s" % (ctx.cfg["tf"]["torso_frame"], frame.frame_id,
+                                                       ctx.cfg["tf"]["torso_frame"], ctx.cfg["tf"]["pelvis_frame"]))
+            checked_tf = True
+        gray = cv2.cvtColor(frame.rgb, cv2.COLOR_RGB2GRAY)
+        view = detector.update(frame.depth, gray, frame.K, frame.stamp_ns)
+        box = box_in_torso(view, T_opt, T_pel, height=expected[2]) if view.found else None
+        accepted, why = acc.update(box)
+        now = time.monotonic()
+        if accepted is None and now - last_print > 1.:
+            print("[detect] %s: %s / %s（机: %s）" % (view.status, why, view.message, view.desk_source))
+            last_print = now
+        if accepted is not None:
+            break
+    up = T_pel[:3, :3] @ np.array([0., 0., 1.])
+    ctx.box = accepted
+    print("[detect] 採用: 中心 %s m（torso）、寸法 %s m、上面の中心 %s m"
+          % (np.round(accepted.T[:3, 3], 3), np.round(accepted.size, 3), np.round(accepted.top_center, 3)))
+    print("[detect] 机と箱の底面の距離 %.1f mm、机の高さ（torso の上方向）%.3f m"
+          % (1000 * accepted.desk_gap, desk_height(view, T_opt, up)))

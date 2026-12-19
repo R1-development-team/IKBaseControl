@@ -65,3 +65,27 @@ class G1Kinematics:
             raise ValueError("invalid G1 waist sample")
         eye, mount = self._camera.transform(waist)
         return pose(mount @ OPTICAL_AXES, eye)
+
+
+def inverse(T):
+    R, t = T[:3, :3], T[:3, 3]
+    return pose(R.T, -R.T @ t)
+
+
+class TorsoFrames:
+    """tf が使えないときの代わり: URDF と計測した腰角度から torso 基準の変換を作る。"""
+
+    def __init__(self, urdf=URDF):
+        joints = {j.get("name"): j for j in ElementTree.parse(str(urdf)).findall("joint")}
+        self._torso = _chain(urdf, joints, "torso_link", WAIST_NAMES)
+        self._camera = _chain(urdf, joints, "d435_link", WAIST_NAMES)
+
+    def torso_from_pelvis(self, waist_q):
+        p, r = self._torso.transform(np.asarray(waist_q, float))
+        return inverse(pose(r, p))
+
+    def torso_from_optical(self):
+        """カメラは torso に固定なので、腰が 0 のときの値で求めてよい。"""
+        zero = np.zeros(3)
+        eye, mount = self._camera.transform(zero)
+        return self.torso_from_pelvis(zero) @ pose(mount @ OPTICAL_AXES, eye)

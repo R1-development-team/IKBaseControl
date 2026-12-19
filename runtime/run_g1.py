@@ -1,9 +1,9 @@
 """IK による箱検査シーケンスの入口。
 
   python -m runtime.run_g1 --check-ik --until posture [--offline]
-  python -m runtime.run_g1 --until posture
+  python -m runtime.run_g1 --until detect
 
---check-ik は rt/arm_sdk に何も書かない（--offline なら DDS にもつながず、立ち姿勢の記録を使う）。
+--check-ik は rt/arm_sdk に何も書かない（--offline なら DDS にもカメラにもつながず、立ち姿勢の記録を使う）。
 """
 import argparse
 import json
@@ -19,7 +19,7 @@ from robot_io.g1_upper import UpperBody
 from .config import DEFAULT, load
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
-IMPLEMENTED = ("posture",)
+IMPLEMENTED = ("posture", "detect")
 HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
 
 
@@ -32,6 +32,35 @@ def home_state():
     return [joints[n] for n in WAIST_NAMES], [joints[n] for n in ARM_NAMES]
 
 
+class Context:
+    """工程の間で受け渡すもの。カメラと tf は使うときに開く。"""
+
+    def __init__(self, cfg, kin, bridge=None):
+        self.cfg, self.kin, self.bridge = cfg, kin, bridge
+        self._camera = self._frames = None
+        self.box = None  # detect の結果（BoxInTorso）
+
+    def camera(self):
+        if self._camera is None:
+            from .ros_camera import HeadCamera
+            self._camera = HeadCamera(self.cfg["camera"], self.cfg["tf"])
+        return self._camera
+
+    def frames(self):
+        if self._frames is None:
+            from .frames import FrameSource
+            self._frames = FrameSource(self.cfg["tf"], self.camera(), self.bridge)
+        return self._frames
+
+    def close(self):
+        if self._camera is not None:
+            self._camera.close()
+        if self.bridge is not None:
+            self.bridge.close()
+            if self.bridge.fault:
+                print("fault: %s" % self.bridge.fault)
+
+
 def report_posture(check, waist_now):
     print("[posture] 腰ピッチ: 現在 %.2f° → 目標 %.2f°（可動範囲までの余裕 %.1f°）"
           % (math.degrees(waist_now[2]), math.degrees(check.pitch_target), math.degrees(check.pitch_margin)))
@@ -39,35 +68,38 @@ def report_posture(check, waist_now):
     print("[posture] %s" % ("IK/可動範囲 OK" if check.ok else "NG: " + check.reason))
 
 
-def check_ik(cfg, kin, until, offline):
+def check_ik(ctx, until, offline):
     if offline:
         waist, _ = home_state()
         print("[check-ik] オフライン: %s の立ち姿勢を使う" % HOME.name)
     else:
-        bridge = G1Bridge(open_sdk(cfg["robot"]["interface"], cfg["robot"]["domain"])).connect()
-        try:
-            waist = bridge.latest(timeout=2.).waist
-        finally:
-            bridge.close()
+        waist = ctx.bridge.latest(timeout=2.).waist
     ok = True
     for stage in stages_until(until):
         if stage == "posture":
-            check = plan_posture(kin, waist, cfg.waist_pitch_rad)
+            check = plan_posture(ctx.kin, waist, ctx.cfg.waist_pitch_rad)
             report_posture(check, waist)
             ok &= check.ok
+        elif stage == "detect":
+            if offline:
+                print("[detect] オフラインではカメラがないので省略")
+            else:
+                from .detect import run_detect
+                run_detect(ctx)  # 認識だけで、指令は出さない
         else:
             print("[%s] 未実装" % stage)
             ok = False
     return ok
 
 
-def run_posture(cfg, kin, bridge):
+def run_posture(ctx):
+    bridge = ctx.bridge
     sample = bridge.latest()
-    check = plan_posture(kin, sample.waist, cfg.waist_pitch_rad)
+    check = plan_posture(ctx.kin, sample.waist, ctx.cfg.waist_pitch_rad)
     report_posture(check, sample.waist)
     if not check.ok:
         raise RuntimeError(check.reason)
-    w = cfg["waist"]
+    w = ctx.cfg["waist"]
     bridge.acquire()
     deadline = time.monotonic() + UpperBody.RAMP_NS / 1e9 + 1.
     while not bridge.ready:  # 計測値のまま重みを上げる
@@ -88,17 +120,33 @@ def run_posture(cfg, kin, bridge):
     print("[posture] 完了: 腰ピッチ %.2f°" % math.degrees(bridge.latest().waist_pitch))
 
 
+def run_stage(ctx, stage):
+    if stage == "posture":
+        run_posture(ctx)
+    elif stage == "detect":
+        from .detect import run_detect
+        run_detect(ctx)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--config", default=str(DEFAULT))
     p.add_argument("--until", choices=STAGES, required=True)
     p.add_argument("--check-ik", action="store_true", help="実機を動かさず IK と可動範囲だけ確認する")
-    p.add_argument("--offline", action="store_true", help="--check-ik で DDS につながない")
+    p.add_argument("--offline", action="store_true", help="--check-ik で DDS にもカメラにもつながない")
     a = p.parse_args(argv)
     cfg, kin = load(a.config), G1Kinematics()
+    sdk = lambda: open_sdk(cfg["robot"]["interface"], cfg["robot"]["domain"])
 
     if a.check_ik:
-        return 0 if check_ik(cfg, kin, a.until, a.offline) else 1
+        ctx = Context(cfg, kin, None if a.offline else G1Bridge(sdk()).connect())
+        try:
+            return 0 if check_ik(ctx, a.until, a.offline) else 1
+        except Exception as exc:
+            print("停止: %s" % exc)
+            return 1
+        finally:
+            ctx.close()
 
     missing = [s for s in stages_until(a.until) if s not in IMPLEMENTED]
     if missing:
@@ -106,12 +154,12 @@ def main(argv=None):
         return 1
     lo, hi = kin.arm_bounds
     body = UpperBody(cfg.control, (tuple(lo), tuple(hi)), tuple(kin.waist_bounds[:, 2]))
-    bridge = G1Bridge(open_sdk(cfg["robot"]["interface"], cfg["robot"]["domain"]), body).connect()
+    ctx = Context(cfg, kin, G1Bridge(sdk(), body).connect())
     try:
-        bridge.latest(timeout=2.)
+        ctx.bridge.latest(timeout=2.)
         input("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
         for stage in stages_until(a.until):
-            {"posture": run_posture}[stage](cfg, kin, bridge)
+            run_stage(ctx, stage)
         input("姿勢を保持しています。Enter で arm_sdk を手放します: ")
         return 0
     except KeyboardInterrupt:
@@ -121,9 +169,7 @@ def main(argv=None):
         print("停止: %s" % exc)
         return 1
     finally:
-        bridge.close()
-        if bridge.fault:
-            print("fault: %s" % bridge.fault)
+        ctx.close()
 
 
 if __name__ == "__main__":

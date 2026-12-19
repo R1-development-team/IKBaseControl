@@ -1,0 +1,37 @@
+# 箱の認識（cuboid_tracker）と机（AprilTag 16h5）の設定。
+# box_picking_R1 7584484 r1_perception/config/config.yaml の box と estimator をコピー。
+
+box:
+  # Optional list of allowed full edge lengths in mm, in any order.
+  # Example: [[80, 60, 40], [100, 70, 50]]. Empty accepts any measured size.
+  # IKBaseControl: 寸法は runtime 側で上面だけ確かめる（真上近くから見ると高さが小さく出るため）
+  sizes_mm: []
+  tolerance_mm: 18.0  # Maximum difference per edge from one allowed size
+  min_edge_mm: 10.0  # Reject implausibly thin final fits
+  max_edge_mm: 300.0 # Upper bound for every fitted edge
+
+estimator:
+  desk_surface: apriltag    # Camera tracker only: disabled, depth, apriltag (16h5 IDs 11-16)
+  step: 2                   # Sample every Nth pixel along both axes
+  z_range_mm: [60, 1500]    # Optical depth interval included in the fit
+  min_region_samples: 80    # Connected samples after subsampling and normal checks
+  plane_dist_mm: 4.0        # RANSAC point-to-plane tolerance
+  plane_angle_deg: 25.0     # Maximum deviation of a surface normal from the plane
+  max_planes: 5             # Plane hypotheses retained per connected component
+  min_face_area_mm2: 300.0  # Minimum visible planar surface
+  face_edge_range_mm: [10, 400]  # Bounds on visible plane spans before size refinement
+  detect_gate_mm: 12.0      # Limit nearby points during initial size refinement
+  gate_mm: 20.0             # Distance from predicted surface for point association
+  cauchy_mm: 4.0            # Robust loss scale and depth inlier threshold
+  gn_iters: 8               # Gauss-Newton steps per fit (at least 2)
+  max_track_points: 6000    # Limit CPU work per tracking update
+  min_inliers: 80           # Minimum supporting samples per fit
+  max_rms_mm: 6.0           # Maximum RMS residual of supporting points
+  sep_min_detect: 0.5       # Required background fraction around a new detection
+  sep_min_track: 0.2        # Background fraction below which track loss begins
+  sep_lost_frames: 5        # Consecutive low-separation updates tolerated
+  edge_fusion: false       # Boost coherent grayscale edges across missing depth during tracking
+  use_edges: true           # Align projected box edges to image gradients
+  use_klt: true             # Predict motion from tracked image features
+  refine_size: false        # Hold measured dimensions after acquisition
+  reset_gap_s: 0.25         # Reacquire after a gap in capture times

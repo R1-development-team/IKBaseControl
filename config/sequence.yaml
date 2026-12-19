@@ -19,7 +19,20 @@ waist:
   settle_s: 1.0
   timeout_s: 15.0
 
+camera:                  # 頭部 RealSense（現場の topic 名に合わせる）
+  rgb_topic: /camera/camera/color/image_raw
+  depth_topic: /camera/camera/aligned_depth_to_color/image_raw   # RGB に位置合わせした 16UC1 mm
+  info_topic: /camera/camera/color/camera_info
+
+tf:
+  source: tf             # tf: ROS の tf から取る / urdf: tf が無いとき URDF と rt/lowstate の腰角度で計算
+  torso_frame: torso_link
+  pelvis_frame: pelvis
+  camera_frame: ""       # 空なら画像の header.frame_id を使う
+
 perception:
+  timeout_s: 20.0
+  box_size_m: [0.125, 0.125, 0.125]   # x, y, 高さ
   stable_frames: 5
   stable_tol_m: 0.005
   size_tol_m: 0.008

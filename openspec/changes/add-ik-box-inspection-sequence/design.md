@@ -50,7 +50,8 @@
 ### 4. 箱の3次元認識
 
 - `CameraTracker.update(depth, gray, K, stamp)` で、depth の平面抽出と cuboid のフィットから箱の姿勢と寸法を得る（125 mm 制約あり）。
-- 採用する条件: 連続 `perception.stable_frames` フレームで位置の変化が `perception.stable_tol_m` 以内、寸法が想定の ±`perception.size_tol_m` 以内、箱の底面と机の平面との距離が `perception.desk_tol_m` 以内。
+- 採用する条件: 連続 `perception.stable_frames` フレームで位置の変化が `perception.stable_tol_m` 以内、上面の2辺が想定の ±`perception.size_tol_m` 以内、箱の底面と机の平面との距離が `perception.desk_tol_m` 以内。
+- 高さは測った値を使わず、既知の値（`perception.box_size_m`、125 mm）で置き換える。上面の位置と向きはそのまま使う。箱が体の近く（pelvis x 0.30 m 付近）にあるとカメラがほぼ真上から見下ろし、側面がほとんど写らないため、測った高さが小さく出る（合成 depth で 88 mm）。そのため `cuboid_tracker` 側の寸法の制約（`sizes_mm`）は外し、寸法は runtime で上面だけ確かめる。
 - 上面は、鉛直上向き（pelvis の +z を torso 座標に直したもの）にもっとも近い法線を持つ面とする。
 - 箱座標は、上面の法線を +z とする右手系に並べ直してから使う（cuboid のフィットの軸の並びは不定。`SideOCR` は側面が ±x/±y で、面の上が +z であることを前提にしている）。持上げで記録する `T_tcp_box` もこの並びで持つ。
 
