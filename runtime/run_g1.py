@@ -20,7 +20,7 @@ from robot_io.g1_upper import UpperBody
 from .config import DEFAULT, load
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
-IMPLEMENTED = ("posture", "detect", "approach", "grasp", "lift")
+IMPLEMENTED = ("posture", "detect", "approach", "grasp", "lift", "present")
 MOTION = ("posture", "approach", "grasp", "lift", "present", "inspect", "return")  # rt/arm_sdk に指令する工程
 HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
 
@@ -45,6 +45,7 @@ class Context:
         self.posture_done = False
         self.grasped = False
         self.lift = None
+        self.present = None
         self._hand = None
 
     def camera(self):
@@ -109,6 +110,9 @@ def check_ik(ctx, stages, offline):
             else:
                 from .detect import run_detect
                 run_detect(ctx)  # 認識だけで、指令は出さない
+        elif stage == "present":
+            from .present import check as check_present
+            ok &= check_present(ctx, waist, arm, offline)
         elif stage in ("approach", "grasp", "lift"):
             if stage == "approach" or "approach" not in stages:  # 単独の grasp/lift は approach も動かす
                 from .approach import check
@@ -148,6 +152,23 @@ def run_posture(ctx):
     ctx.posture_done = True
 
 
+def warmup(ctx, stages):
+    """arm_sdk を握る前に、重い import と IK の初回呼び出しを済ませる。
+
+    初回の import は他のスレッドを止める（scipy で 120 ms ほど）。止まっている間は rt/lowstate を
+    受け取れず、状態の途切れとして止まってしまうため。
+    """
+    t = time.monotonic()
+    from . import approach, detect, grasp, present  # noqa: F401
+    if ctx.cfg["tf"]["source"] == "tf" and any(s != "posture" for s in stages):
+        ctx.frames()  # rclpy とカメラの購読を先に開く
+    if any(s in ("approach", "grasp", "lift", "present", "inspect", "return") for s in stages):
+        waist, arm = home_state()
+        approach.check(ctx, waist, arm, offline=True, lift=True, quiet=True)
+        present.check(ctx, waist, arm, offline=True, quiet=True)
+    print("[準備] %.1f 秒" % (time.monotonic() - t))
+
+
 def run_stage(ctx, stage):
     if stage == "posture":
         run_posture(ctx)
@@ -163,6 +184,9 @@ def run_stage(ctx, stage):
     elif stage == "lift":
         from .grasp import run_lift
         run_lift(ctx)
+    elif stage == "present":
+        from .present import run_present
+        run_present(ctx)
 
 
 def main(argv=None):
@@ -201,12 +225,16 @@ def main(argv=None):
     try:
         ctx.bridge.latest(timeout=2.)
         if moves:
+            warmup(ctx, stages)
             input("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
         for stage in stages:
             run_stage(ctx, stage)
         if ctx.grasped:
             from .grasp import put_back
             input("箱を持っています。Enter で元の位置に下ろして吸着を OFF にします: ")
+            if ctx.present is not None:
+                from .present import back_from_present
+                back_from_present(ctx)
             put_back(ctx)
         if moves:
             input("姿勢を保持しています。Enter で arm_sdk を手放します: ")

@@ -34,7 +34,8 @@ detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の
 | `scripts/3_approach.py` | 箱の上面へパッドを下ろす（detect の結果を読む。腰が曲がっていなければ先に曲げる） | あり |
 | `scripts/4_grasp.py` | 吸着 ON、5 秒待つ（approach がまだなら先に動かす） | あり |
 | `scripts/5_lift.py` | 5 cm 持上げ、吸着の成否を判定、失敗ならやり直す | あり |
-| `scripts/6_present.py` 〜 `9_return.py` | 以降の工程（未実装のものは「未実装」と出る） | — |
+| `scripts/6_present.py` | 箱を傾けて側面をカメラに正対させる（面まで約 0.20 m） | あり |
+| `scripts/7_inspect.py` 〜 `9_return.py` | 以降の工程（未実装のものは「未実装」と出る） | — |
 
 箱を持ったまま工程が終わったときは、Enter で箱を元の高さに下ろして吸着を OFF にしてから、arm_sdk を手放す。
 

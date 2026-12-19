@@ -27,6 +27,8 @@ camera:                  # 頭部 RealSense（現場の topic 名に合わせる
   rgb_topic: /camera/camera/color/image_raw
   depth_topic: /camera/camera/aligned_depth_to_color/image_raw   # RGB に位置合わせした 16UC1 mm
   info_topic: /camera/camera/color/camera_info
+  nominal_fx: 615.0      # カメラがないとき（--offline など）の確認用の内部パラメーター
+  nominal_size: [640, 480]
 
 tf:
   source: tf             # tf: ROS の tf から取る / urdf: tf が無いとき URDF と rt/lowstate の腰角度で計算

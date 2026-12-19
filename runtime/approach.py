@@ -25,7 +25,9 @@ def box_pelvis(ctx, allow_default=False):
         return T, np.array([.125] * 3)
 
 
-def report(plan):
+def report(plan, quiet=False):
+    if quiet:
+        return
     if not plan.ok:
         print("[approach] NG: %s" % plan.reason)
         return
@@ -34,13 +36,13 @@ def report(plan):
           % (plan.worst_residual_mm, plan.worst_tilt_deg, plan.min_margin_rad))
 
 
-def check(ctx, waist, arm, offline, lift=False):
+def check(ctx, waist, arm, offline, lift=False, quiet=False):
     """approach（lift=True なら持上げまで）の IK が解けるかを確認する。"""
     T_pb, size = box_pelvis(ctx, allow_default=offline)
     frames = TorsoFrames()
     T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])  # posture 後の腰
     plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames)
-    report(plan)
+    report(plan, quiet)
     if not plan.ok or not lift:
         return plan.ok
     ik = make_ik(plan.down, plan.side, ctx.cfg["ik"])
@@ -50,7 +52,8 @@ def check(ctx, waist, arm, offline, lift=False):
     except ValueError as exc:
         print("[lift] NG: %s" % exc)
         return False
-    print("[lift] IK OK: %.0f mm 持上げ、可動範囲までの最小余裕 %.2f rad"
+    if not quiet:
+        print("[lift] IK OK: %.0f mm 持上げ、可動範囲までの最小余裕 %.2f rad"
           % (1000 * ctx.cfg["pick"]["lift_m"], min(ik.margin(q) for q in path)))
     return True
 
