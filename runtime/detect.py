@@ -6,6 +6,7 @@ import numpy as np
 
 from controller.box_frame import Acceptance, box_in_torso
 from perception.box_detector import BoxDetector
+from . import results
 
 
 def desk_height(view, T_torso_optical, up):
@@ -51,6 +52,8 @@ def run_detect(ctx):
             break
     up = T_pel[:3, :3] @ np.array([0., 0., 1.])
     ctx.box = accepted
+    results.save_box(accepted, stamp_ns=frame.stamp_ns, camera_frame=frame.frame_id,
+                     T_torso_optical=T_opt, T_torso_pelvis=T_pel)
     print("[detect] 採用: 中心 %s m（torso）、寸法 %s m、上面の中心 %s m"
           % (np.round(accepted.T[:3, 3], 3), np.round(accepted.size, 3), np.round(accepted.top_center, 3)))
     print("[detect] 机と箱の底面の距離 %.1f mm、机の高さ（torso の上方向）%.3f m"

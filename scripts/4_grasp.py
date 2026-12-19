@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""grasp の工程だけを動かす。前の工程の結果は runs/latest/ から読む。
+
+  python scripts/4_grasp.py              # 実機
+  python scripts/4_grasp.py --check-ik   # 動かさずに IK と可動範囲だけ確認
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from runtime.run_g1 import main  # noqa: E402
+
+sys.exit(main(["--only", "grasp"] + sys.argv[1:]))

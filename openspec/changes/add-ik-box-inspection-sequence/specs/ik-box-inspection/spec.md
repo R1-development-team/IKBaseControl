@@ -111,6 +111,11 @@
 - **WHEN** `--until <stage>` を指定して実行する
 - **THEN** `posture`、`detect`、`approach`、`grasp`、`lift`、`present`、`inspect`、`ocr`、`return` の順に、指定した工程まで実行し、腕を保持したまま止まる
 
+#### Scenario: 1つの工程だけを動かす
+- **WHEN** `scripts/<番号>_<stage>.py`（`--only <stage>` と同じ）を実行する
+- **THEN** その工程だけを実行し、結果を `runs/latest/<stage>.json` に保存する
+- **AND** 前の工程の結果が必要なら `runs/latest/` から読む。`rt/arm_sdk` に指令しない工程（detect、ocr）は、指令の接続を開かない
+
 #### Scenario: IK だけを確認する
 - **WHEN** `--check-ik --until <stage>` を指定して実行する
 - **THEN** `rt/arm_sdk` に指令を出さず、指定した工程までの IK 目標それぞれについて、解けたか、残差、関節の可動範囲との余裕を表示する

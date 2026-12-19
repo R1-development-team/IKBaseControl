@@ -1,7 +1,8 @@
 """IK による箱検査シーケンスの入口。
 
   python -m runtime.run_g1 --check-ik --until posture [--offline]
-  python -m runtime.run_g1 --until detect
+  python -m runtime.run_g1 --until detect      # 最初の工程から detect まで
+  python -m runtime.run_g1 --only detect       # detect だけ（scripts/ の各スクリプトもこれを呼ぶ）
 
 --check-ik は rt/arm_sdk に何も書かない（--offline なら DDS にもカメラにもつながず、立ち姿勢の記録を使う）。
 """
@@ -20,6 +21,7 @@ from .config import DEFAULT, load
 
 STAGES = ("posture", "detect", "approach", "grasp", "lift", "present", "inspect", "ocr", "return")
 IMPLEMENTED = ("posture", "detect")
+MOTION = ("posture", "approach", "grasp", "lift", "present", "inspect", "return")  # rt/arm_sdk に指令する工程
 HOME = Path(__file__).resolve().parents[1] / "assets/g1/g1_home.json"
 
 
@@ -68,14 +70,14 @@ def report_posture(check, waist_now):
     print("[posture] %s" % ("IK/可動範囲 OK" if check.ok else "NG: " + check.reason))
 
 
-def check_ik(ctx, until, offline):
+def check_ik(ctx, stages, offline):
     if offline:
         waist, _ = home_state()
         print("[check-ik] オフライン: %s の立ち姿勢を使う" % HOME.name)
     else:
         waist = ctx.bridge.latest(timeout=2.).waist
     ok = True
-    for stage in stages_until(until):
+    for stage in stages:
         if stage == "posture":
             check = plan_posture(ctx.kin, waist, ctx.cfg.waist_pitch_rad)
             report_posture(check, waist)
@@ -131,36 +133,44 @@ def run_stage(ctx, stage):
 def main(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--config", default=str(DEFAULT))
-    p.add_argument("--until", choices=STAGES, required=True)
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--until", choices=STAGES, help="最初の工程からここまで")
+    which.add_argument("--only", choices=STAGES, help="この工程だけ（前の工程の結果は runs/latest/ から読む）")
     p.add_argument("--check-ik", action="store_true", help="実機を動かさず IK と可動範囲だけ確認する")
     p.add_argument("--offline", action="store_true", help="--check-ik で DDS にもカメラにもつながない")
     a = p.parse_args(argv)
     cfg, kin = load(a.config), G1Kinematics()
     sdk = lambda: open_sdk(cfg["robot"]["interface"], cfg["robot"]["domain"])
 
+    stages = (a.only,) if a.only else stages_until(a.until)
     if a.check_ik:
         ctx = Context(cfg, kin, None if a.offline else G1Bridge(sdk()).connect())
         try:
-            return 0 if check_ik(ctx, a.until, a.offline) else 1
+            return 0 if check_ik(ctx, stages, a.offline) else 1
         except Exception as exc:
             print("停止: %s" % exc)
             return 1
         finally:
             ctx.close()
 
-    missing = [s for s in stages_until(a.until) if s not in IMPLEMENTED]
+    missing = [s for s in stages if s not in IMPLEMENTED]
     if missing:
         print("未実装の工程: %s" % ", ".join(missing))
         return 1
-    lo, hi = kin.arm_bounds
-    body = UpperBody(cfg.control, (tuple(lo), tuple(hi)), tuple(kin.waist_bounds[:, 2]))
+    moves = any(s in MOTION for s in stages)
+    body = None
+    if moves:  # 動かない工程だけなら arm_sdk には触れない（読み取り専用）
+        lo, hi = kin.arm_bounds
+        body = UpperBody(cfg.control, (tuple(lo), tuple(hi)), tuple(kin.waist_bounds[:, 2]))
     ctx = Context(cfg, kin, G1Bridge(sdk(), body).connect())
     try:
         ctx.bridge.latest(timeout=2.)
-        input("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
-        for stage in stages_until(a.until):
+        if moves:
+            input("外部の非常停止を手元に置いて Enter で開始（Ctrl-C で中止）: ")
+        for stage in stages:
             run_stage(ctx, stage)
-        input("姿勢を保持しています。Enter で arm_sdk を手放します: ")
+        if moves:
+            input("姿勢を保持しています。Enter で arm_sdk を手放します: ")
         return 0
     except KeyboardInterrupt:
         print("\n中止")

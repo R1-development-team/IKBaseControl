@@ -120,6 +120,7 @@
 
 - `run_g1 --until <stage>`: 指定した工程まで実機で動かし、そこで腕を保持したまま止まる。
 - `run_g1 --check-ik --until <stage>`: 実機は動かさず、その時点の観測（または保存した観測）から、指定した工程までの IK 目標がすべて解けるか（残差と関節の可動範囲）だけを確認して表示する。
+- `scripts/1_posture.py` 〜 `scripts/9_return.py`: 各工程を単独で動かす（`run_g1 --only <stage>` と同じ）。結果は `runs/latest/<stage>.json` に保存し、次の工程を単独で動かすときはそこから読む（例: approach は detect の箱の姿勢を読む）。指令しない工程（detect、ocr）は `rt/arm_sdk` に触れないので、posture のスクリプトが腰を保持している間に、別の端末で動かせる。
 - 運用の手順: `posture` を確認して実機で動かす → `detect` → `approach` の IK を確認して動かす → … と一工程ずつ進める。全工程をまとめて確認してから動かすことはしない。
 
 ### 11. 設定値（config/sequence.yaml の既定値）

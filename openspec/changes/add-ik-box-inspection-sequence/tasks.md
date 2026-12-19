@@ -4,6 +4,8 @@
 - [x] 1.2 box_picking_R1 から G1 の URDF、`kinematics.py`、`top_ik.py` をコピーし、出典のコミットを各ファイルの先頭に書く（perception、吸着ハンド、スピンドルは、使う工程で取り込む）
 - [x] 1.3 `config/sequence.yaml` に design §11 の既定値を入れ、読み込み（`runtime/config.py`）を作る。`waist.pitch_deg` は 5〜10° 以外を拒否する
 
+- [x] 1.4 各工程を単独で動かすスクリプト（`scripts/1_posture.py` 〜 `9_return.py`、`--only`）と、結果の保存・読み込み（`runtime/results.py`）を作る
+
 ## 2. posture（腰ピッチ）
 
 - [x] 2.1 `robot_io/g1_upper.py`（box_picking_R1 の `g1_arm.py` を元にする）に腰ピッチの目標（速度上限、許容誤差）を追加し、腰 yaw・roll と右腕は固定のままにする

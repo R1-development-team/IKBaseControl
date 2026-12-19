@@ -23,6 +23,18 @@ python -m runtime.run_g1 --until detect                         # 腰を曲げ�
 
 detect は ROS 2 のカメラ画像と tf を使う。`config/sequence.yaml` の `camera` の topic 名と、`tf` のフレーム名を現場に合わせる。tf が使えないときは `tf.source: urdf` にすると、URDF と `rt/lowstate` の腰角度から計算する。
 
+### 工程ごとのスクリプト
+
+各工程を単独で動かすスクリプトが `scripts/` にある（`run_g1 --only <stage>` と同じ）。どれも `--check-ik`（動かさずに確認）を付けられる。
+
+| スクリプト | 工程 | 指令 |
+|---|---|---|
+| `scripts/1_posture.py` | 腰を曲げる | あり |
+| `scripts/2_detect.py` | 箱を認識し、`runs/latest/detect.json` に保存 | なし |
+| `scripts/3_approach.py` 〜 `9_return.py` | 以降の工程（未実装のものは「未実装」と出る） | — |
+
+前の工程の結果は `runs/latest/` から読む。指令しない工程は `rt/arm_sdk` に触れないので、`1_posture.py` が腰を保持している間に、別の端末で `2_detect.py` を動かせる。
+
 `--until` の工程まで動かすと、姿勢を保持したまま止まる。Enter で `arm_sdk` を徐々に手放す。外部の非常停止を手元に置いて実行すること。
 
 ## 試験
