@@ -4,10 +4,12 @@
 - [x] 1.2 共通のモジュール（g1_upper、g1_bridge、hand_link、config、results、offload）に追加だけの変更を入れ、main のテストが通ることを確かめる
 - [x] 1.3 `config/labeling.yaml` に design §12 の既定値を入れ、読み込み（`runtime/label_config.py`）を作る。`waist.pitch_deg` と `waist.max_pitch_deg` は 5〜10° 以外を拒否する
 - [x] 1.4 `runtime/run_label.py` に工程の並び、`--until`、`--only`、`--check-ik`、`--offline`、`--box-class` を作る
-- [x] 1.7 `runtime/box_class.py` に判定のスタブ `classify_box()`（`--box-class`、なければ `box_class.stub`。A/B/C/excluded の4通り、それ以外は拒否）を作り、`excluded` なら何も指令せずに終わるようにする
+- [x] 1.7 `runtime/box_class.py` に判定のスタブ `classify_box()`（`--box-class`、なければ `box_class.stub`。`random` なら A/B/C/excluded からランダム、4通り以外は拒否）を作り、`excluded` なら何も指令せずに終わるようにする
 - [x] 1.5 各工程を単独で動かすスクリプト（`scripts/labeling/1_posture.py` 〜 `5_label_attach.py`）と、結果の保存・読み込みを作る
 - [x] 1.6 2.3 の IK ができたら、`--check-ik` と `scripts/labeling/check_reach.py` で、水平の右手が届く範囲と頭部カメラの画角（山の4隅とマーカーの画像上の位置）を表示する。机の pelvis z（`labels.desk_z_pelvis_m`、実測まで −0.07 m）で、腰 5° と 10° の両方で満たす「山と箱を置いてよい範囲」を求めて README に書き、代表の置き場所（`labels.workspace`、`attach.box_region`）を決める
 - [ ] 1.8 実機: 立った姿勢で `scripts/measure_pelvis_height.py` を動かし、机の pelvis z を `labels.desk_z_pelvis_m` に入れる
+
+- [x] 1.9 箱検査の `ocr` の結果に、撮った順の面の名前 `side_order` と面ごとのラベルの文字の配列 `labels_by_side` を足し、荷札貼りの起動時に読んで `result.json` に記録する
 
 ## 2. 右腕と右手
 

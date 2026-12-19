@@ -13,8 +13,13 @@
 
 #### Scenario: スタブで判定する
 - **WHEN** シーケンスを起動する
-- **THEN** スタブ `classify_box()` が、`--box-class A|B|C|excluded` の指定、なければ設定の `box_class.stub` の値を返す
+- **THEN** スタブ `classify_box()` が、`--box-class A|B|C|excluded` の指定、なければ設定の `box_class.stub` の値を返す。`box_class.stub` が `random` なら4通りからランダムに選ぶ
 - **AND** 結果を `runs/<timestamp>/result.json` に記録する
+
+#### Scenario: OCR の結果を配列で持つ
+- **WHEN** 箱検査の `ocr` の工程が4面を読んだ
+- **THEN** 撮った順の面の名前 `side_order` と、面ごとのラベルの文字の配列 `labels_by_side`（ラベルのない面は空の配列、読めなかった面は null）を `runs/latest/ocr.json` に保存する
+- **AND** 荷札貼りのシーケンスは起動時にこれを読み、`result.json` の `ocr` に記録する（判定にはまだ使わない）。なければ null を記録して進む
 
 #### Scenario: A、B、C のとき
 - **WHEN** 判定が `A`、`B`、`C` のどれかである

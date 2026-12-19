@@ -26,7 +26,7 @@ waist:                   # IKBaseControl と同じ posture（箱の検出が動�
   timeout_s: 15.0
 
 box_class:
-  stub: A                # A / B / C / excluded。--box-class で上書きする
+  stub: random           # random（A / B / C / excluded からランダム）、または A / B / C / excluded。--box-class で上書きする
 
 hand:                    # 右手の荷札ハンド（labeler_hand_esp32 v2）
   port: /dev/right_hand

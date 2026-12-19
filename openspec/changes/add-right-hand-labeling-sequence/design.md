@@ -103,7 +103,8 @@
 ### 10. 工程と記録
 
 - 工程: `posture` → `label_detect` → `label_take` → `box_detect` → `label_attach`。`--until`、`--only`、`--check-ik`、`--offline` は `run_g1.py` と同じ扱い。スクリプトは `scripts/labeling/1_posture.py` 〜 `5_label_attach.py`（main の `scripts/1_posture.py` 〜 `9_return.py` とは別）。
-- 箱の判定はスタブ（`runtime/box_class.py` の `classify_box()`）。返す値は `A`、`B`、`C`、`excluded` の4通りで、`--box-class` の指定、なければ `config/labeling.yaml` の `box_class.stub`（既定 `A`）を返す。あとで OCR の結果から判定する実装に差し替えるときも、この関数の入出力（4通りの文字列）は変えない。
+- OCR: 箱検査の `ocr` の工程（box_picking_R1 7584484 の `side_ocr.py` をそのまま使う。box_picking_R1 のどのブランチもこれより新しい OCR はない）が、`runs/latest/ocr.json` に4面の結果を保存する。ここに、撮った順（inspect でスピンドルを 90° ずつ送った順）の面の名前 `side_order`（例 `["+x", "+y", "-x", "-y"]`）と、面ごとのラベルの文字（品番 品名 数量）の配列 `labels_by_side`（例 `[["A123 紙コップ 10個"], [], null, ["B456 紙コップ 5個"]]`。`[]` はラベルのない面、`null` は読めなかった面）を足す。
+- 箱の判定はスタブ（`runtime/box_class.py` の `classify_box()`）。返す値は `A`、`B`、`C`、`excluded` の4通りで、`--box-class` の指定、なければ `config/labeling.yaml` の `box_class.stub`。stub が `random`（既定）なら4通りからランダムに選ぶ。判定のロジックはまだ作らず、OCR の配列は `result.json` の `ocr` に記録するだけにする。あとで OCR の結果から判定する実装に差し替えるときも、この関数の入出力（4通りの文字列）は変えない。
 - `excluded` なら、`rt/arm_sdk` も右手のシリアルも開かずに、判定だけを `result.json` に書いて終わる（`--check-ik` でも同じ）。
 - 画像: 要所ごとに、頭部カメラの RGB を `capture.frames` 枚（既定 3 枚、`capture.interval_s` 間隔）、`runs/<timestamp>/<箱の判定>_<時点>_<i>.png` に保存する。時点は `1_label_detect`（採用した山の枠と名前を描く）、`2_take_pre`（山の予備位置、押し付ける前）、`3_take`（取って持ち上げた後）、`4_box_detect`（箱の上面中央を描く）、`5_attach_pre`、`6_attach`（貼って手を離した後）、`7_end`（開始姿勢に戻った後）。A・B・C の全パターンを通すとき（tasks 7.4）に、取れたか・貼れたかを後で確かめるのに使う（自動判定はしない）。
 - `runs/<timestamp>/result.json` に、箱の判定、選んだ山、各工程の目標と IK の残差、マーカーで測った傾きと `E`、保存した画像のパスを書く。
@@ -131,7 +132,7 @@
 | `arm.kp` / `arm.kd` / `arm.max_speed_rad_s` | 60.0 / 1.5 / 0.2（右腕） |
 | `hand.port` | `/dev/right_hand` |
 | `hand.T_tcp_H` | null（CAD の値: z まわり −90°、z −0.745 mm） |
-| `box_class.stub` | `A`（`A` / `B` / `C` / `excluded`） |
+| `box_class.stub` | `random`（`random` / `A` / `B` / `C` / `excluded`） |
 | `labels.stack_order` | `[A, B, C]`（左から） |
 | `labels.roi` | 現場で設定（画素の矩形） |
 | `labels.workspace` / `attach.box_region` | `--check-ik --offline` で仮定する代表の置き場所（実機では検出した位置を使う）。台 10 cm で山 (0.36, +0.02 / −0.07 / −0.16)、箱 (0.25, 0.13) |

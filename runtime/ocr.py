@@ -22,6 +22,28 @@ def text(reading):
     return dict(part=reading.part, name=reading.name, quantity=reading.quantity)
 
 
+def label_text(label):
+    """ラベル1枚の OCR の文字（品番 品名 数量）。"""
+    return " ".join(v for v in (label.get("part"), label.get("name"), label.get("quantity")) if v)
+
+
+def labels_by_side(faces):
+    """撮った順（スピンドルを 90° ずつ送った順）の4面の、面ごとのラベルの文字の配列。
+
+    例: [["A123 紙コップ 10個"], [], None, ["B456 紙コップ 5個"]]。
+    [] はラベルのない面、None は読めなかった面（読めたラベルだけでなく、その面全体を None にする）。
+    """
+    out = []
+    for f in faces:
+        if f.get("status") == "ok":
+            out.append([label_text(l) for l in f["labels"]])
+        elif f.get("status") == "blank":
+            out.append([])
+        else:
+            out.append(None)
+    return out
+
+
 def run_ocr(ctx):
     cfg = ctx.cfg["ocr"]
     captures, run_dir = load_captures(ctx)
@@ -51,7 +73,9 @@ def run_ocr(ctx):
         faces.append(entry)
         print("[ocr] %s 面: %s %s" % (entry["face"], entry["status"],
                                      entry.get("labels") or entry.get("reason", "")))
-    out = dict(faces=faces, spindle_ok=getattr(ctx, "spindle_ok", None))
+    out = dict(faces=faces, spindle_ok=getattr(ctx, "spindle_ok", None),
+               side_order=[f["face"] for f in faces], labels_by_side=labels_by_side(faces))
+    print("[ocr] 面の並び %s: %s" % (out["side_order"], out["labels_by_side"]))
     (run_dir / "result.json").write_text(json.dumps(out, indent=2, ensure_ascii=False))
     print("[ocr] 結果: %s" % (run_dir / "result.json"))
     results.save("ocr", out)

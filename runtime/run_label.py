@@ -20,7 +20,7 @@ from controller.g1_kinematics import G1Kinematics
 from controller.right_ik import RightChain
 from controller.waist import plan_posture
 from . import results, world as W
-from .box_class import classify_box
+from .box_class import classify_box, load_ocr_sides
 from .label_config import DEFAULT, load
 from .run_g1 import report_posture
 
@@ -324,10 +324,13 @@ def main(argv=None):
         from .label_config import from_raw
         cfg = from_raw(setup(cfg.raw))
     stages = (a.only,) if a.only else stages_until(a.until)
-    box_class = classify_box(cfg, a.box_class)
+    side_order, sides = load_ocr_sides()  # 箱検査の OCR（4面の並びとラベルの文字）。判定にはまだ使わない
+    box_class = classify_box(cfg, a.box_class, sides)
     run_dir = None if a.check_ik else results.run_dir()
-    record = dict(box_class=box_class, stages=list(stages), check_ik=a.check_ik)
-    print("箱の判定: %s" % box_class)
+    record = dict(box_class=box_class, stages=list(stages), check_ik=a.check_ik,
+                  ocr=dict(side_order=side_order, labels_by_side=sides))
+    print("OCR（面の並び %s）: %s" % (side_order, sides))
+    print("箱の判定: %s%s" % (box_class, "" if a.box_class else "（%s）" % cfg["box_class"]["stub"]))
     if box_class == "excluded":  # 何もしない
         print("除外の箱なので、荷札は貼らない")
         if run_dir is not None:

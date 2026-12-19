@@ -36,8 +36,8 @@ def from_raw(raw):
     """dict から LabelConfig を作る（計画用の別プロセスにも dict で渡す）。"""
     cfg = config.from_raw(raw, LabelConfig)
     stub = raw["box_class"]["stub"]
-    if stub not in BOX_CLASSES:
-        raise ValueError("box_class.stub=%r は %s のどれでもない" % (stub, "/".join(BOX_CLASSES)))
+    if stub not in BOX_CLASSES + ("random",):
+        raise ValueError("box_class.stub=%r は %s/random のどれでもない" % (stub, "/".join(BOX_CLASSES)))
     if sorted(raw["labels"]["stack_order"]) != ["A", "B", "C"]:
         raise ValueError("labels.stack_order は A, B, C の並べ替え")
     return cfg
