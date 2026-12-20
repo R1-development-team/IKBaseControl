@@ -8,6 +8,8 @@
 最適化は粗い形状（点が少ない）で行い、Jacobian は疎（経路点 i は姿勢 i-1, i, i+1 の残差にしか効かない）として
 有限差分の回数を減らす。
 """
+import time
+
 import numpy as np
 from scipy.optimize import least_squares
 
@@ -36,10 +38,11 @@ def resample(path, k):
     return np.array([np.interp(s, cum, pts[:, j]) for j in range(pts.shape[1])]).T
 
 
-def optimize(coarse, fine, obstacles, q0, q1, bounds, init=None):
+def optimize(coarse, fine, obstacles, q0, q1, bounds, init=None, deadline=None):
     """q0 → q1 の、障害物を避ける経路（q0 を除く点の列）。見つからなければ None。
 
     init はほかの初期値（経路の点の列）。渡さなければ直線から始める。
+    deadline（time.monotonic の時刻）を過ぎたら、次の μ の段に進まずにあきらめる。
     """
     q0, q1 = np.asarray(q0, float), np.asarray(q1, float)
     base = [q0, q1] if init is None else [q0] + [np.asarray(q, float) for q in init] + [q1]
@@ -97,4 +100,6 @@ def optimize(coarse, fine, obstacles, q0, q1, bounds, init=None):
         path = list(full(x)[1:])
         if path_clearance(fine, obstacles, densify([q0] + path)[1:]) >= 0:
             return path
+        if deadline is not None and time.monotonic() > deadline:
+            return None
     return None

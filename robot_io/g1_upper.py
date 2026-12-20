@@ -17,6 +17,7 @@ G1_MODES = (2, 5, 11, 13, 15, 18)
 MAX_AGE_NS = 100_000_000
 _PITCH = UPPER.index(WAIST_PITCH)
 _LEFT = tuple(UPPER.index(i) for i in LEFT_ARM)
+_RIGHT = tuple(UPPER.index(i) for i in RIGHT_ARM)
 
 
 def _finite(x):
@@ -39,6 +40,10 @@ class G1Sample:
     @property
     def arm(self):
         return tuple(self.upper[i] for i in _LEFT)
+
+    @property
+    def right_arm(self):
+        return tuple(self.upper[i] for i in _RIGHT)
 
     @property
     def waist_pitch(self):

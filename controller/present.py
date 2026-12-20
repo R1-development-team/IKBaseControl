@@ -54,6 +54,7 @@ class PresentPlan:
     raise_m: float = 0.
     pushed: bool = False  # 回転時の干渉を避けるため光軸方向に遠ざけた
     body_mm: float = 0.  # 経路と回転で箱が胴体（+clearance）に入る深さの最大（負なら余裕）
+    self_mm: float = float("nan")  # 経路で腕・吸着ハンドと体の間の余裕の最小（自己干渉、見なければ nan）
 
 
 def facing_face(T_opt_box, size):
@@ -219,8 +220,13 @@ def plan_present(T_torso_opt, T_tcp_box, size, seed_q, K, image_wh, present_cfg,
     return PresentPlan(False, reasons[-1] if reasons else "候補なし")
 
 
-def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, image_wh, present_cfg, ik_cfg):
-    """持上げ位置から提示位置までの経路ごと計画する。箱が胴体に入らない経路だけを返す（返却は逆にたどる）。"""
+def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, image_wh, present_cfg, ik_cfg,
+                       body_joints=None):
+    """持上げ位置から提示位置までの経路ごと計画する。箱が胴体に入らない経路だけを返す（返却は逆にたどる）。
+
+    body_joints（self_body.body_joints）を渡すと、腕・吸着ハンドが体（頭・胴体・右腕など）に
+    当たらないこと（自己干渉）も経路の条件にする。
+    """
     from .pick import TorsoFK, line, make_ik
     fk, pik = TorsoFK(), PresentIK()
     ik = make_ik(down, side, ik_cfg)
@@ -228,6 +234,13 @@ def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, imag
     lift_q = np.asarray(lift_q, float)
     down = np.asarray(down, float)
     start = ik.transform(lift_q)[0]
+    self_body = None
+    if body_joints is not None:
+        from .clearance import ArmShape
+        from .self_body import SelfBody, path_margin
+        shape = ArmShape()
+        self_body = SelfBody(body_joints, present_cfg.get("self_clearance_m", .01))
+        self_body.relax_to(*shape.spheres(lift_q))  # 持上げ位置がもともと体に近ければ、それより近づかない
     reasons = []
     for raise_m in RAISE_CANDIDATES:
         try:
@@ -241,6 +254,11 @@ def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, imag
             depth, _ = path_intrusion(fk, T_tcp_box, size, route, 0., clearance)
             if depth > 0:
                 return False, "%.0f mm 上げてから運ぶ途中で、箱が胴体に %.1f mm 入る" % (1000 * raise_m, 1000 * depth)
+            if self_body is not None:
+                m = path_margin(self_body, route, shape)
+                if m < 0:
+                    return False, "%.0f mm 上げてから運ぶ途中で、腕が体に当たる（%.0f mm）" % (1000 * raise_m, 1000 * m)
+                plan.self_mm = 1000 * m
             plan.route, plan.raise_m = route, raise_m
             plan.body_mm = max(plan.body_mm, 1000 * depth)
             return True, ""

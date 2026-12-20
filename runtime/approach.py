@@ -5,6 +5,7 @@ import numpy as np
 
 from controller.g1_kinematics import TorsoFrames
 from controller.pick import line, make_ik, plan_approach
+from controller.self_body import body_joints
 from controller.waist import Settle
 from . import results
 
@@ -47,20 +48,30 @@ def report(plan, quiet=False):
     print("[approach] 上面の中心 %s m（torso）" % np.round(plan.top_torso, 3))
     print("[approach] IK OK: 最大残差 %.2f mm、最大傾き %.2f°、可動範囲までの最小余裕 %.2f rad"
           % (plan.worst_residual_mm, plan.worst_tilt_deg, plan.min_margin_rad))
-    print("[approach] 上面の法線 %s から近づく。箱・机までの余裕 %.0f mm（クリアランスを除く）"
+    print("[approach] 上面の法線 %s から近づく。箱・机・体までの余裕 %.0f mm（クリアランスを除く）"
           % (np.round(-plan.down, 3), plan.clearance_mm))
     print("[approach] 待機位置まで: %s、関節空間の長さ %.2f rad（干渉しない候補 %d 個のうち最短）"
           % (plan.method, plan.path_length_rad, plan.candidates))
+
+
+def body_now(ctx, waist, offline=False):
+    """自己干渉に使う体の関節角。腰は waist、右腕はいまの計測値（オフラインなら立ち姿勢の値）。"""
+    right = None
+    if not offline and getattr(ctx, "bridge", None) is not None:
+        right = getattr(ctx.bridge.latest(), "right_arm", None)
+    return body_joints(waist, right)
 
 
 def check(ctx, waist, arm, offline, lift=False, quiet=False):
     """approach（lift=True なら持上げまで）の IK が解けるかを確認する。"""
     T_pb, size = box_pelvis(ctx, allow_default=offline)
     frames = TorsoFrames()
-    T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])  # posture 後の腰
+    bent = [waist[0], waist[1], ctx.cfg.waist_pitch_rad]  # posture 後の腰
+    T_tp = frames.torso_from_pelvis(bent)
     from . import offload
     plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames,
-                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map,
+                         body_joints=body_now(ctx, bent, offline))
     report(plan, quiet)
     if not plan.ok or not lift:
         return plan.ok
@@ -105,11 +116,13 @@ def run_approach(ctx):
         run_detect(ctx)  # 箱が見えなければ、ここで止まる
     T_pb, size = ctx.box_pelvis
     T_tp = ctx.frames().torso_from_pelvis_now()
-    arm0 = ctx.bridge.latest().arm
+    sample = ctx.bridge.latest()
+    arm0 = sample.arm
     print("[approach] 経路を計画する（候補を別プロセスで並列に解く）")
     t = time.monotonic()
     plan = plan_approach(T_tp @ T_pb, size, T_tp, np.asarray(arm0), ctx.cfg["pick"], ctx.cfg["ik"],
-                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map,
+                         body_joints=body_joints(sample.waist, getattr(sample, "right_arm", None)))
     print("[approach] 計画 %.1f 秒" % (time.monotonic() - t))
     report(plan)
     if not plan.ok:

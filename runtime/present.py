@@ -29,6 +29,9 @@ def report(plan, quiet=False):
           "箱と胴体の余裕 %.1f mm"
           % (plan.face_distance_m, "（回転時の干渉を避けて 3 cm 遠ざけた）" if plan.pushed else "",
              plan.margin_rad, 1000 * plan.raise_m, -plan.body_mm))
+    if plan.self_mm == plan.self_mm:
+        print("[present] 腕・吸着ハンドと体の余裕 %s（自己干渉）"
+              % ("%.0f mm" % plan.self_mm if np.isfinite(plan.self_mm) else "数 cm 以上"))
     for v in plan.views:
         print("[present]   スピンドル %3d°: %s 面、入射 %.1f°、画像の縁まで %.0f px、短辺 %.0f px"
               % (v.spindle_deg, v.face, v.incidence_deg, v.min_margin_px, v.short_side_px))
@@ -38,11 +41,13 @@ def check(ctx, waist, arm, offline, quiet=False):
     """approach → lift → present の IK と、面が見える条件を確認する（T_tcp_box は記録があれば使う）。"""
     frames = TorsoFrames()
     T_pb, size = box_pelvis(ctx, allow_default=offline)
-    T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])
+    bent = [waist[0], waist[1], ctx.cfg.waist_pitch_rad]
+    T_tp = frames.torso_from_pelvis(bent)
     from . import offload
-    from .approach import desk_tags
+    from .approach import body_now, desk_tags
+    body = body_now(ctx, bent, offline)
     ap = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames,
-                       tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+                       tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map, body_joints=body)
     if not ap.ok:
         print("[approach] NG: %s" % ap.reason)
         return False
@@ -56,7 +61,7 @@ def check(ctx, waist, arm, offline, quiet=False):
             print("[present] lift の記録がないので、上面の中心で吸着したとして確認する")
     K, wh = intrinsics(ctx, nominal=quiet)
     plan = plan_present_route(frames.torso_from_optical(), T_tcp_box, size, lift_q, ap.down, ap.side, K, wh,
-                              ctx.cfg["present"], ctx.cfg["ik"])
+                              ctx.cfg["present"], ctx.cfg["ik"], body_joints=body)
     report(plan, quiet)
     return plan.ok
 
@@ -86,10 +91,14 @@ def run_present(ctx):
     K, wh = intrinsics(ctx)
     T_to = T_torso_optical(ctx)
     a = ctx.approach
-    q = np.asarray(ctx.bridge.latest().arm)
-    # 持上げ後に推定した T_tcp_box で、経路とスピンドルの回転の間に箱が胴体に入らないものを選ぶ
+    sample = ctx.bridge.latest()
+    q = np.asarray(sample.arm)
+    # 持上げ後に推定した T_tcp_box で、経路とスピンドルの回転の間に箱が胴体に入らず、
+    # 腕が体に当たらないものを選ぶ
+    from controller.self_body import body_joints
     plan = offload.call(plan_present_route, T_to, T_tcp_box, size, q, a["down"], a["side"], K, wh,
-                        ctx.cfg["present"], ik_cfg)
+                        ctx.cfg["present"], ik_cfg,
+                        body_joints(sample.waist, getattr(sample, "right_arm", None)))
     report(plan)
     if not plan.ok:
         raise RuntimeError(plan.reason)

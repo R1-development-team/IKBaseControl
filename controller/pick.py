@@ -1,7 +1,7 @@
 """approach: 箱の上面へ、上面の法線の方向から IK で近づける（パッドは法線の逆向き）。
 
-経路（開始姿勢 → 上方の待機姿勢 → 予備位置 → 接触位置）は、腕と吸着ハンドが箱・机に
-干渉しないことを確かめてから採用する（clearance.py）。開始姿勢 → 待機姿勢は、最短の関節空間の直線から始め、
+経路（開始姿勢 → 上方の待機姿勢 → 予備位置 → 接触位置）は、腕と吸着ハンドが箱・机・体（自己干渉、
+self_body.py）に干渉しないことを確かめてから採用する（clearance.py）。開始姿勢 → 待機姿勢は、最短の関節空間の直線から始め、
 干渉すれば障害物を避けるように最適化して曲げる（path_opt.py）。
 
 候補（パッドの方位 4 × 待機位置の高さ 3）は互いに独立なので、plan_candidate を map_fn で並列に解く
@@ -10,6 +10,7 @@
 IK は torso 座標で考える。box_picking_R1 の TopIK は腰 0° の pelvis（pelvis0）が基準なので、
 torso 座標の目標に固定の変換 pelvis0 ← torso を掛けて渡す。腰の角度は IK に入らない。
 """
+import time
 from dataclasses import dataclass, field
 from typing import List
 
@@ -195,24 +196,44 @@ def path_length(q0, path):
     return float(np.sum(np.linalg.norm(np.diff(pts, axis=0), axis=1)))
 
 
-def via_path_to(ik, arm_q, via_q, normal, top, obstacles):
+def via_path_to(ik, arm_q, via_q, normal, top, obstacles, budget_s=None):
     """開始姿勢 → via の、干渉しない経路（via_q を含む点の列）と、そのとき使った方法。なければ (None, 理由)。
 
     1. 最短の関節空間の直線。2. 直線を初期値に、障害物を避けるように最適化。3. 手を体の横で上げる経路を初期値に最適化。
+    budget_s 秒を過ぎたら、残りの方法を試さずにあきらめる（候補はほかにもあるので、遅い候補に計画全体を待たせない）。
     """
+    deadline = None if budget_s is None else time.monotonic() + budget_s
     fine, coarse = arm_shape(), arm_shape(.04)
     straight = joint_path(arm_q, via_q)
     if path_clearance(fine, obstacles, straight) >= 0:
         return straight, "直線"
-    path = optimize(coarse, fine, obstacles, arm_q, via_q, ik.bounds)
+    path = optimize(coarse, fine, obstacles, arm_q, via_q, ik.bounds, deadline=deadline)
     if path is not None:
         return path, "直線から最適化"
+    if deadline is not None and time.monotonic() > deadline:
+        return None, "待機位置への経路が %.0f 秒で見つからない" % budget_s
     seed = raise_seed(ik, arm_q, via_q, normal, top)
     if seed is not None:
-        path = optimize(coarse, fine, obstacles, arm_q, via_q, ik.bounds, init=seed)
+        path = optimize(coarse, fine, obstacles, arm_q, via_q, ik.bounds, init=seed, deadline=deadline)
         if path is not None:
             return path, "手を上げる経路から最適化"
-    return None, "待機位置への経路がすべて箱・机に干渉"
+    return None, "待機位置への経路がすべて箱・机・体に干渉"
+
+
+_BODY = {}
+
+
+def self_body(joints, clearance_m):
+    """体の点群（SelfBody）。joints（関節名 → 角度）が None なら体を見ない。
+    同じプロセスで同じ姿勢なら作り直さない（候補はプールの同じプロセスで続けて解かれる）。"""
+    if joints is None:
+        return None
+    from .self_body import SelfBody
+    key = (tuple(sorted((k, round(float(v), 4)) for k, v in joints.items())), clearance_m)
+    if key not in _BODY:
+        _BODY.clear()
+        _BODY[key] = SelfBody(joints, clearance_m)
+    return _BODY[key]
 
 
 def plan_candidate(task):
@@ -229,15 +250,20 @@ def plan_candidate(task):
     contact = top - normal * pick_cfg["press_m"]
     via = pre + normal * height
     clear = pick_cfg.get("clearance_m", .01)
+    body = self_body(c.get("body"), pick_cfg.get("self_clearance_m", .01))
     obstacles = Obstacles(T_ik_box, box_size, clear, pick_cfg.get("desk_extent_m", .08), c["tags"],
-                          pick_cfg.get("table_margin_m", .05))
+                          pick_cfg.get("table_margin_m", .05), body=body)
     touching = obstacles.lowered_top(pick_cfg["press_m"] + clear + CUP_HEIGHT)  # 接触の区間は吸着カップが上面に触れてよい
     fail = ApproachPlan(False, "", top_torso=c["top_torso"])
     ik = TorsoTopIK(-normal, side, ik_cfg["max_residual_m"], ik_cfg["max_tilt_deg"])
-    start_clear = path_clearance(arm_shape(), obstacles, [arm_q])
-    if start_clear < 0:
-        fail.reason = "開始姿勢がすでに箱・机に近い（%.0f mm）。机の広さ（table_margin_m）を見直す" % (1000 * start_clear)
+    P0, r0 = arm_shape().spheres(arm_q)
+    start = obstacles.worst(P0, r0)
+    if min(start[:2]) < 0:
+        fail.reason = "開始姿勢がすでに箱・机に近い（%.0f mm）。机の広さ（table_margin_m）を見直す" % (1000 * min(start[:2]))
         return fail
+    if body is not None:  # 下ろした腕はもともと体に近い。経路は開始姿勢より体に近づかない
+        body.relax_to(P0, r0)
+        body.relax_to(*arm_shape(.04).spheres(arm_q), coarse=True)
     try:
         via_q = ik.solve(via, ik.home(via))
         pre_path = line(ik, via_q, via, pre)
@@ -251,9 +277,9 @@ def plan_candidate(task):
     c_down = min(path_clearance(arm_shape(), obstacles, densify([via_q] + pre_path)),
                  path_clearance(arm_shape(), touching, densify([pre_path[-1]] + contact_path)))
     if c_down < 0:
-        fail.reason = "待機位置 %.0f mm からの下降で箱・机に干渉（%.0f mm）" % (1000 * height, 1000 * c_down)
+        fail.reason = "待機位置 %.0f mm からの下降で箱・机・体に干渉（%.0f mm）" % (1000 * height, 1000 * c_down)
         return fail
-    via_path, how = via_path_to(ik, arm_q, via_q, normal, top, obstacles)
+    via_path, how = via_path_to(ik, arm_q, via_q, normal, top, obstacles, pick_cfg.get("plan_budget_s"))
     if via_path is None:
         fail.reason = how
         return fail
@@ -282,18 +308,19 @@ def plan_candidate(task):
 
 
 def plan_approach(box_T_torso, box_size, T_torso_pelvis, arm_q, pick_cfg, ik_cfg, frames=None, tags_torso=(),
-                  map_fn=map):
+                  map_fn=map, body_joints=None):
     """box_T_torso は torso ← box（+z が上面の法線）。返す関節角は左腕7軸。
 
     tags_torso は机の AprilTag の中心（torso 座標）。机の広さに使う。
-    map_fn で候補を並列に解く（既定は順に解く）。T_torso_pelvis は使わないが、呼び出し側との互換のため残す。
+    map_fn で候補を並列に解く（既定は順に解く）。body_joints（self_body.body_joints、腰・右腕・脚の関節角）を
+    渡すと、体との干渉（自己干渉）も避ける。T_torso_pelvis は使わないが、呼び出し側との互換のため残す。
     """
     frames = frames or TorsoFrames()
     T_ik_torso = inverse(frames.torso_from_pelvis(np.zeros(3)))  # pelvis0 ← torso
     T_ik_box = T_ik_torso @ box_T_torso
     tags = [T_ik_torso[:3, :3] @ np.asarray(p) + T_ik_torso[:3, 3] for p in tags_torso]
     common = dict(T_ik_box=T_ik_box, box_size=np.asarray(box_size, float), arm_q=np.asarray(arm_q, float),
-                  pick_cfg=dict(pick_cfg), ik_cfg=dict(ik_cfg), tags=tags,
+                  pick_cfg=dict(pick_cfg), ik_cfg=dict(ik_cfg), tags=tags, body=body_joints,
                   top_torso=box_T_torso[:3, 3] + box_T_torso[:3, 2] * box_size[2] / 2)
     tasks = [dict(side=side, height=h, common=common)
              for side in pad_sides(T_ik_box[:3, :3], T_ik_box[:3, 2]) for h in VIA_HEIGHTS]

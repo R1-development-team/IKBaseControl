@@ -9,6 +9,8 @@
 - 机: 机の面を上面とする厚い板。面内の広さは、机の AprilTag の中心と箱の底面の外接長方形を
   table_margin だけ広げたもの。タグがなければ、箱の底面から desk_extent だけ広げた範囲
   （体の横に下ろした手を「机の下」と数えないため、机の広さは見えている範囲に限る）。
+- 体（自己干渉）: 左腕の肘から先・吸着ハンド以外のロボットの体（self_body.SelfBody、点群と KD 木）。
+  OBB と同じく「余裕」を返すので、箱・机と同じ式で経路の確認と最適化に入る。
 """
 import xml.etree.ElementTree as ET
 
@@ -198,12 +200,15 @@ def table_obb(box_T, box_size, tags=(), table_margin_m=.05, desk_extent_m=.08):
 
 
 class Obstacles:
-    """箱と机（どちらも OBB、IK 座標）。clearance はこれより近づくと干渉とする距離。"""
+    """箱と机（どちらも OBB、IK 座標）と、体（body、SelfBody。なければ見ない）。
+    clearance はこれより近づくと干渉とする距離（体のクリアランスは SelfBody が持つ）。"""
 
-    def __init__(self, box_T, box_size, clearance_m, desk_extent_m=.08, tags=(), table_margin_m=.05, table=None):
+    def __init__(self, box_T, box_size, clearance_m, desk_extent_m=.08, tags=(), table_margin_m=.05, table=None,
+                 body=None):
         self.box = OBB(box_T, box_size)
         self.table = table or table_obb(box_T, box_size, tags, table_margin_m, desk_extent_m)
         self.clearance = clearance_m
+        self.body = body
         self.normal = self.box.T[:3, 2]
 
     def lowered_top(self, depth):
@@ -211,17 +216,24 @@ class Obstacles:
         T = self.box.T.copy()
         T[:3, 3] -= self.normal * depth / 2
         size = 2 * self.box.half - [0, 0, depth]
-        return Obstacles(T, size, self.clearance, table=self.table)
+        return Obstacles(T, size, self.clearance, table=self.table, body=self.body)
 
-    def margins(self, pts, radii):
-        """各点の (箱までの余裕, 机までの余裕)。負なら干渉。"""
-        return (self.box.distance(pts) - radii - self.clearance,
-                self.table.distance(pts) - radii - self.clearance)
+    def margins(self, pts, radii, coarse=False):
+        """各点の (箱までの余裕, 机までの余裕, 体までの余裕)。負なら干渉。体を見ないときは最後を省く。
+        coarse なら体は粗い点群で見る（粗い腕の形状と組み合わせて、経路の最適化に使う）。"""
+        out = (self.box.distance(pts) - radii - self.clearance,
+               self.table.distance(pts) - radii - self.clearance)
+        if self.body is not None:
+            out += (self.body.margins(pts, radii, coarse),)
+        return out
 
     def worst(self, pts, radii):
-        """(箱までの余裕の最小, 机までの余裕の最小)。"""
-        b, t = self.margins(pts, radii)
-        return float(b.min()), float(t.min())
+        """(箱, 机[, 体]) までの余裕の最小。"""
+        return tuple(float(m.min()) for m in self.margins(pts, radii))
+
+    def nearest(self, pts, radii, coarse=False):
+        """各点の、いちばん近い障害物までの余裕。"""
+        return np.minimum.reduce(self.margins(pts, radii, coarse))
 
 
 def joint_path(q0, q1, max_step=.05):
@@ -232,15 +244,14 @@ def joint_path(q0, q1, max_step=.05):
 
 
 def path_clearance(shape, obstacles, path, chunk=64):
-    """経路の各姿勢で、箱と机までの余裕の最小 [m]（負なら干渉）。"""
+    """経路の各姿勢で、箱・机・体までの余裕の最小 [m]（負なら干渉）。"""
     path = list(path)
     if not path:
         return np.inf
     worst = np.inf
     for i in range(0, len(path), chunk):
         P, r = shape.batch(path[i:i + chunk])
-        b, t = obstacles.margins(P.reshape(-1, 3), np.tile(r, len(P)))
-        worst = min(worst, float(b.min()), float(t.min()))
+        worst = min(worst, float(obstacles.nearest(P.reshape(-1, 3), np.tile(r, len(P)), shape.pad > 0).min()))
     return worst
 
 
@@ -248,6 +259,5 @@ def penalties(shape, obstacles, Q, safe):
     """姿勢ごとの sqrt(Σ_点 max(0, safe - 余裕)²)。経路の最適化の障害物の項。"""
     P, r = shape.batch(Q)
     n, m = P.shape[:2]
-    b, t = obstacles.margins(P.reshape(-1, 3), np.tile(r, n))
-    h = np.maximum(0., safe - np.minimum(b, t)).reshape(n, m)
+    h = np.maximum(0., safe - obstacles.nearest(P.reshape(-1, 3), np.tile(r, n), shape.pad > 0)).reshape(n, m)
     return np.sqrt(np.sum(h * h, axis=1))

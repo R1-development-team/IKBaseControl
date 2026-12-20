@@ -61,6 +61,9 @@ pick:
   clearance_m: 0.01       # approach の経路で、腕・吸着ハンドと箱・机の間に空ける距離
   table_margin_m: 0.05    # 机の広さ: AprilTag の中心と箱の底面の外接長方形を、この分だけ広げる
   desk_extent_m: 0.08     # AprilTag が見えないときの机の広さ（箱の底面から面内でこの距離まで）
+  self_clearance_m: 0.01  # 腕・吸着ハンドと体（脚・腰・胴体・頭・右腕）の間に空ける距離（自己干渉）。
+                          # 下ろした腕はもともと太ももに近いので、開始姿勢の余裕が負ならその分だけ緩める
+  plan_budget_s: 15.0     # 1つの候補で、待機位置への経路の最適化にかける時間の上限
   suction_wait_s: 5.0
   lift_m: 0.05
   fail_ratio: 0.5
@@ -81,6 +84,7 @@ present:
   min_face_px: 200
   rotation_push_m: 0.03      # 提示位置でスピンドルを回すと箱が胴体に入るとき、光軸方向に遠ざける量
   body_clearance_m: 0.005    # 箱と胴体のメッシュの間に空ける距離（経路と回転で確かめる）
+  self_clearance_m: 0.01     # 提示までの経路で、腕・吸着ハンドと体の間に空ける距離（自己干渉）
 
 spin:
   drive_pct: 10
