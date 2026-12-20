@@ -9,7 +9,7 @@
   python scripts/labeling/check_reach.py --box                 # 箱の上面中央（机 + 箱の高さ）で調べる
 
 記号: # 届き、画角に入る / r 届くが画角の外 / v 画角に入るが届かない / . どちらもだめ
-届くは、予備位置と押し付けの下端の IK が解けること（経路の干渉は run_label --check-ik で見る）。
+届くは、予備位置と押し付けの下端の IK が、自分の体に近づきすぎずに解けること（経路の干渉は run_label --check-ik で見る）。
 """
 import argparse
 import sys
@@ -19,14 +19,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from controller.g1_kinematics import TorsoFrames  # noqa: E402
-from controller.label import Stack, attach_targets, take_targets  # noqa: E402
+from controller.label import Scene, Stack, attach_targets, body_accept, take_targets  # noqa: E402
 from controller.right_ik import level_target  # noqa: E402
 from runtime import plans, world as W  # noqa: E402
-from runtime.config import DEFAULT, load  # noqa: E402
+from runtime.label_config import DEFAULT, load  # noqa: E402
 from runtime.run_label import camera_K  # noqa: E402
 
 
-def cell(cfg, solver, Tp, T_opt, K, size_px, x, y, z, yaw_deg, box):
+def cell(cfg, solver, Tp, T_opt, K, size_px, x, y, z, yaw_deg, box, accept=None):
     R, t = Tp[:3, :3], Tp[:3, 3]
     up = R @ [0., 0., 1.]
     center = R @ [x, y, z] + t
@@ -44,9 +44,9 @@ def cell(cfg, solver, Tp, T_opt, K, size_px, x, y, z, yaw_deg, box):
     q = None
     reach = True
     for name in ("pre", "bottom"):
-        sol = solver.solve(targets[name], q)
+        sol = solver.solve(targets[name], q, accept)
         if not sol.ok and q is not None:
-            sol = solver.solve(targets[name])
+            sol = solver.solve(targets[name], accept=accept)
         if not sol.ok:
             reach = False
             break
@@ -83,10 +83,13 @@ def main(argv=None):
         waist = W.home_waist()
         waist[2] = np.radians(pitch)
         Tp = tf.torso_from_pelvis(waist)
+        body = plans.body_of(cfg.raw, dict(T_torso_pelvis=Tp, waist=list(waist)))
+        accept = None if body is None else body_accept(
+            solver, Scene(cfg.raw["labeling"]["clearance_m"], [("自分の体", body)]), a.box)
         print("\n腰 %.0f°（行: pelvis x、列: pelvis y を左 %.2f から右 %.2f へ）" % (pitch, ys[0], ys[-1]))
         print("  x\\y  " + "".join("%6.2f" % y if i % 2 == 0 else "      " for i, y in enumerate(ys))[:6 * len(ys)])
         for x in xs[::-1]:
-            row = "".join(cell(cfg, solver, Tp, T_opt, K, size_px, x, y, z, L["preferred_yaw_deg"], a.box) + "  "
+            row = "".join(cell(cfg, solver, Tp, T_opt, K, size_px, x, y, z, L["preferred_yaw_deg"], a.box, accept) + "  "
                           for y in ys)
             print(" %.2f   %s" % (x, row))
     return 0

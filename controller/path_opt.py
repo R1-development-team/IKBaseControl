@@ -40,7 +40,9 @@ def optimize(coarse, fine, obstacles, q0, q1, bounds, init=None):
     """q0 → q1 の、障害物を避ける経路（q0 を除く点の列）。見つからなければ None。
 
     init はほかの初期値（経路の点の列）。渡さなければ直線から始める。
+    obstacles は (粗い形状用, 細かい形状用) の組でもよい（形状で点の並びが違うとき）。
     """
+    rough, obstacles = obstacles if isinstance(obstacles, tuple) else (obstacles, obstacles)
     q0, q1 = np.asarray(q0, float), np.asarray(q1, float)
     base = [q0, q1] if init is None else [q0] + [np.asarray(q, float) for q in init] + [q1]
     length = float(np.sum(np.linalg.norm(np.diff(np.asarray(base), axis=0), axis=1)))
@@ -56,7 +58,7 @@ def optimize(coarse, fine, obstacles, q0, q1, bounds, init=None):
 
     def residual(x, mu):
         P = full(x)
-        pen = penalties(coarse, obstacles, np.vstack([P[1:-1], (P[:-1] + P[1:]) / 2]), SAFE)
+        pen = penalties(coarse, rough, np.vstack([P[1:-1], (P[:-1] + P[1:]) / 2]), SAFE)
         return np.r_[np.diff(P, axis=0).ravel(), mu * pen]
 
     # smooth の項の Jacobian（定数）
@@ -75,7 +77,7 @@ def optimize(coarse, fine, obstacles, q0, q1, bounds, init=None):
         E = np.eye(dof) * eps
         Wp = (W[:, None, :] + E[None]).reshape(-1, dof)  # 経路点 i を関節 j だけ動かす
         Mp = (M[:, None, :] + E[None] / 2).reshape(-1, dof)  # 中点は両端の片方が動くと半分動く
-        pen = penalties(coarse, obstacles, np.vstack([W, M, Wp, Mp]), SAFE)
+        pen = penalties(coarse, rough, np.vstack([W, M, Wp, Mp]), SAFE)
         w0, m0 = pen[:n], pen[n:n + k - 1]
         dw = (pen[n + k - 1:n + k - 1 + n * dof].reshape(n, dof) - w0[:, None]) / eps
         dm = (pen[n + k - 1 + n * dof:].reshape(k - 1, dof) - m0[:, None]) / eps

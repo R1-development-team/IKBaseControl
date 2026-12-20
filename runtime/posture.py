@@ -112,6 +112,9 @@ def run_posture(ctx):
         report_posture(check, sample.waist)
         if not check.ok:
             raise RuntimeError(check.reason)
+    from .self_guard import check
+    pitches = np.linspace(sample.waist_pitch, top, max(2, int(np.ceil(abs(top - sample.waist_pitch) / .01)) + 1))
+    check(ctx, waist_pitches=pitches, what="腰を %.1f° まで曲げる間" % math.degrees(top))  # 手と脚・骨盤
     dummy = getattr(ctx, "dummy", False)
     watch = None if dummy else DetectorWatch(ctx)  # カメラの購読を先に開く
     bridge.acquire()

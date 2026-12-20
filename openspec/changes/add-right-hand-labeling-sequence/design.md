@@ -97,8 +97,20 @@
 ### 9. 干渉の確認
 
 - `clearance.py` を使い、右腕の前腕〜手首は関節原点を結ぶ線分（半径はメッシュから 0.045 / 0.034 / 0.032 m）、荷札ハンドは URDF の collision の表面を約 1 cm 間隔の点、保持した荷札は `H` の xy 面の 60 × 90 mm の長方形の点で近似する。
-- 比べる相手: 机（机の高さを上面とし、手前の縁 `labels.desk_edge_x_m` より奥の板）、山（上面から机まで続く柱。下の台は形が分からないので、山の外形を `labels.support_margin_m` 広げる）、置いた箱（125 mm の立方体）、左腕（計測値の FK で、前腕〜手首の線分）。
-- 余裕が `labeling.clearance_m`（既定 0.01 m）未満なら干渉。待機位置 → 予備位置 → 押し当ての下端 → 持上げの鉛直の区間は、選んだ山または箱の上面にゲル面が近づき触れてよいので、その上面だけを stroke − standoff ＋クリアランスだけ下げて比べる（ほかの障害物はそのまま）。
+- 比べる相手: 机（机の高さを上面とし、手前の縁 `labels.desk_edge_x_m` より奥の板）、山（上面から机まで続く柱。山の外形を `labels.support_margin_m` 広げる）、台（形は分からないので、すべての山の外形を `labels.platform_margin_m`（既定 0.03 m）広げた板。上面は山の下面、下は机）、置いた箱（125 mm の立方体）、自分の体（§9.1）。
+- 箱は台や山と重ねて置かない。箱の表面の点が台か山の中に入れば、貼る計画を「箱が台に重なっている」で止める（箱の置き場所 `attach.box_region` は台の手前に取る）。
+- 余裕が `labeling.clearance_m`（既定 0.01 m）未満なら干渉。待機位置 → 予備位置 → 押し当ての下端 → 持上げの鉛直の区間は、選んだ山または箱の上面にゲル面が近づき触れてよいので、その上面だけを stroke − standoff ＋クリアランスだけ下げて比べる（取るときは台の上面も下げる。山が薄いと台の上面にも近づくため。ほかの障害物はそのまま）。
+
+#### 9.1 自己干渉（全工程）
+
+- 形: URDF の visual のメッシュの表面を約 1 cm 間隔の点にしたもの（`assets/g1/body_points.npz`、`scripts/build_body_points.py` で作る）。全身の FK は URDF の木を pelvis からたどる。脚は `arm_sdk` で動かさないので、立った姿勢の目安（`LEG_Q`）で固める。
+- 組: 前腕〜手（肘より先、ハンド、持った箱）↔ 胴体・頭、骨盤・脚、もう一方の腕。上腕 ↔ 骨盤・脚。肩と付け根は常に触れているので数えない。
+- 余裕 = 点どうしの距離 − `self_collision.clearance_m`（既定 0.01 m）。立ち姿勢では、左の前腕と骨盤・脚の組で約 30 mm。
+- 計画: 動かす腕以外（胴体、脚、もう一方の腕）をいまの関節角で固めた点を、計画の座標に置いた障害物（`BodyObstacle`）として、経路の最適化と経路の確認に加える。
+  - 右腕（荷札）: 体とは、線分の半径では胸の近くで大きすぎるので、前腕〜手のメッシュの点（最適化は 3 cm、確認は 1.5 cm 間隔に間引く）と保持した荷札の点で比べる。机・箱・山とは従来どおり線分で比べる。
+  - 右腕の IK: 一様サンプルからの解は、自分の体（と持った荷札）に近づきすぎない解だけを通し、通った解のうち開始姿勢に近いものを選ぶ。右手を左寄りに伸ばすと肘が胸の前に入る解があり、また大きく組み替える解は途中で腕が机や山を通るため。
+  - 左腕（箱検査）: approach と提示の経路の最適化に、自分の体を加える。体とは、右腕と同じく前腕〜手のメッシュの点で比べる（細かい形状は 2 cm 間隔、最適化に使う粗い形状は 5 cm 間隔で、隙間を半径で埋めて細かい形状より太くする）。提示は、持った箱を回す角度（30° ごと）と回す経路でも調べる。approach の計画は約 2 倍（オフラインの確認で 12 → 24 秒）になる。
+- 実行の直前: 腕の経路を指令する前（`trajectory.follow`、`motion.follow`）と、腰ピッチを曲げる前（posture、現在から目標まで 0.01 rad ごと）に、いまの残りの関節角と合わせて全身で調べる。余裕が負で、開始時より悪くなる経路は指令せずに止める（開始時にすでに近いときは、それより悪くならなければ動かす）。
 
 ### 10. 工程と記録
 
@@ -113,7 +125,7 @@
 
 実機の代わりに、工程のコード（label_detect、label_take、label_attach、右腕の軌道、別プロセスの計画）をそのまま通して動かす。物理は扱わず、運動学と次のルールだけで動かす。
 
-- 物体（pelvis 座標、`config/labeling.yaml` の `sim`）: 机（床から 72 cm、pelvis z は `labels.desk_z_pelvis_m`）、3つの山を載せる台（高さ `labels.offline_platform_m`、山の外形を `sim.platform_margin_m` 広げた板）、荷札の山（`labels.workspace` に `sim.labels_per_stack` 枚。荷札は 60 × 90 × 1 mm の厚紙と、裏の中央の 20 mm 角 × 3 mm の面ファスナー）、箱（`attach.box_region`、125 mm、上面中央に面ファスナー `sim.box_velcro_thickness_m`）、右手の押し板（`H` の上の直方体）。
+- 物体（pelvis 座標、`config/labeling.yaml` の `sim`）: 机（床から 72 cm、pelvis z は `labels.desk_z_pelvis_m`）、3つの山を載せる台（高さ `labels.offline_platform_m`、山の外形を `labels.platform_margin_m` 広げた板）、荷札の山（`labels.workspace` に `sim.labels_per_stack` 枚。荷札は 60 × 90 × 1 mm の厚紙と、裏の中央の 20 mm 角 × 3 mm の面ファスナー）、箱（`attach.box_region`、125 mm、上面中央に面ファスナー `sim.box_velcro_thickness_m`）、右手の押し板（`H` の上の直方体）。
 - 頭部カメラ: 物体の直方体に光線を当て、RGB と RGB に位置合わせした depth（mm）を `camera.nominal_fx` で描く。荷札の山の検出（`perception/label_stacks.py`）は実機と同じものを通す。
 - 腕: `rt/arm_sdk` と `rt/lowstate` の代わりに、関節を目標へ `arm.max_speed_rad_s`（腰は `waist.max_speed_deg_s`）の速度上限つきで動かす（200 Hz）。目標の範囲の確認は `UpperBody` に任せる。脚とバランスは扱わない（固定基部、IMU は水平で静止）。
 - 吸着のルール:
@@ -135,8 +147,9 @@
 | `box_class.stub` | `random`（`random` / `A` / `B` / `C` / `excluded`） |
 | `labels.stack_order` | `[A, B, C]`（左から） |
 | `labels.roi` | 現場で設定（画素の矩形） |
-| `labels.workspace` / `attach.box_region` | `--check-ik --offline` で仮定する代表の置き場所（実機では検出した位置を使う）。台 10 cm で山 (0.36, +0.02 / −0.07 / −0.16)、箱 (0.25, 0.13) |
-| `labels.offline_platform_m` / `labels.support_margin_m` | 0.10（オフラインで仮定する台の高さ）/ 0.01 |
+| `labels.workspace` / `attach.box_region` | `--check-ik --offline` で仮定する代表の置き場所（実機では検出した位置を使う）。台 10 cm で山 (0.44, −0.04 / −0.12 / −0.20)、箱 (0.28, 0.08)（台の左手前。山 A から y で 12 cm 離す。右手が胸の前を横切らない） |
+| `labels.offline_platform_m` / `labels.support_margin_m` / `labels.platform_margin_m` | 0.10（オフラインで仮定する台の高さ）/ 0（台は platform_margin_m で別に持つ）/ 0.03 |
+| `self_collision.enabled` / `self_collision.clearance_m` | true / 0.01（`config/sequence.yaml` にも同じ節） |
 | `labels.size_m` / `labels.size_tol_m` | [0.060, 0.090] / 0.008 |
 | `labels.max_stack_m` | 0.03 |
 | `labels.stable_frames` / `labels.stable_tol_m` | 5 / 0.005 |

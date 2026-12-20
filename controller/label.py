@@ -108,9 +108,22 @@ class Scene:
         self.clearance = clearance_m
         self.boxes = list(boxes)  # (名前, OBB)
 
-    def margins(self, pts, radii):
-        """(名前, 余裕の最小) の列。"""
-        return [(name, float(np.min(obb.distance(pts) - radii)) - self.clearance) for name, obb in self.boxes]
+    def margins(self, pts, radii, env=None, body=None):
+        """(名前, 余裕の最小) の列。env と body は、机・箱・山と比べる点、自分の体と比べる点（arm_batch）。"""
+        return [(name, float(np.min(m)) if len(m) else np.inf)
+                for name, m in self.point_margins(pts, radii, env, body)]
+
+    def point_margins(self, pts, radii, env=None, body=None):
+        """(名前, 比べる点ごとの余裕) の列。"""
+        from .self_collision import BodyObstacle
+        pts, radii = np.asarray(pts, float), np.asarray(radii, float)
+        env = np.ones(len(pts), bool) if env is None else env
+        body = env if body is None else body
+        out = []
+        for name, obb in self.boxes:
+            k = body if isinstance(obb, BodyObstacle) else env
+            out.append((name, obb.distance(pts[k]) - radii[k] - self.clearance))
+        return out
 
     def lowered(self, names, depth):
         """names の上面を depth だけ下げた Scene（押し付けの区間で、上面に触れるのを干渉と数えない）。"""
@@ -137,35 +150,71 @@ def stack_obb(stack, size_m, desk_point=None, margin_m=0.):
     return OBB(T, [size_m[0] + 2 * margin_m, size_m[1] + 2 * margin_m, h])
 
 
-def arm_points(ik, q, thickness_m, label=False, label_size=(.06, .09)):
-    """前腕〜手首の線分、荷札ハンドの箱、保持した荷札の点と半径（torso 座標）。"""
-    p, R, origins = ik.arm.transform(q, SEGMENT_LINKS)
-    pts, radii = [], []
-    for a, b, r in zip(origins[:-1], origins[1:], SEGMENT_RADII):
-        for u in np.linspace(0, 1, 5):
-            pts.append(a + (b - a) * u)
-            radii.append(r)
+def _hand_template():
     g = [np.linspace(-h, h, 4) for h in HAND_HALF]
     local = np.array(np.meshgrid(*g)).reshape(3, -1).T + HAND_CENTER
-    hand = local[np.any(np.isclose(np.abs(local - HAND_CENTER), HAND_HALF), axis=1)]
-    pts += list(p + hand @ R.T)
-    radii += [0.] * len(hand)
+    return local[np.any(np.isclose(np.abs(local - HAND_CENTER), HAND_HALF), axis=1)]
+
+
+HAND_POINTS = _hand_template()
+MESH_STEP = {False: .015, True: .03}  # 体と比べる前腕〜手のメッシュの点の間隔（細かい形状、粗い形状）
+
+
+def _label_rect(size):
+    xs, ys = np.meshgrid(np.linspace(-size[0] / 2, size[0] / 2, 4), np.linspace(-size[1] / 2, size[1] / 2, 5))
+    return np.c_[xs.ravel(), ys.ravel(), np.zeros(xs.size)]
+
+
+def arm_batch(ik, Q, label=False, coarse=False, label_size=(.06, .09)):
+    """多数の姿勢 Q (N, 7) の右腕の形（torso 座標）。(点 (N, P, 3), 半径 (P,), 机・箱・山と比べる点 (P,),
+    自分の体と比べる点 (P,))。
+
+    机・箱・山とは、前腕〜手首の線分（半径つき）、荷札ハンドを囲む箱、保持した荷札の点で比べる。
+    自分の体（controller/self_collision.py の BodyObstacle）とは、胴体に近いところで線分の半径が大きすぎるので、
+    前腕〜手のメッシュの点と、保持した荷札の点で比べる。coarse は点を間引く（最適化用）。
+    """
+    from .self_collision import fore_local
+    Q = np.atleast_2d(np.asarray(Q, float))
+    N = len(Q)
+    p, R, lp, lR = ik.arm.batch(Q, SEGMENT_LINKS)
+    u = np.linspace(0, 1, 5)
+    seg = [lp[:, i, None] + (lp[:, i + 1] - lp[:, i])[:, None] * u[None, :, None] for i in range(len(SEGMENT_RADII))]
+    seg_r = [np.full(len(u), r) for r in SEGMENT_RADII]
+    hand = p[:, None] + np.matmul(HAND_POINTS, R.transpose(0, 2, 1))
+    env_pts, env_r = seg + [hand], seg_r + [np.zeros(len(HAND_POINTS))]
+    if coarse:
+        env_pts = [np.concatenate(env_pts, 1)[:, ::3]]
+        env_r = [np.concatenate(env_r)[::3]]
+    parts, radii, env, bod = [], [], [], []
+    for P_, r_ in zip(env_pts, env_r):
+        parts.append(P_), radii.append(r_), env.append(np.ones(len(r_), bool)), bod.append(np.zeros(len(r_), bool))
     if label:
-        H = pose(R, p) @ ik.T_tcp_H
-        xs, ys = np.meshgrid(np.linspace(-label_size[0] / 2, label_size[0] / 2, 4),
-                             np.linspace(-label_size[1] / 2, label_size[1] / 2, 5))
-        rect = np.c_[xs.ravel(), ys.ravel(), np.zeros(xs.size)]
-        pts += list(H[:3, 3] + rect @ H[:3, :3].T)
-        radii += [0.] * len(rect)
-    return np.array(pts), np.array(radii)
+        T = ik.T_tcp_H
+        Hp = p + R @ T[:3, 3]
+        HR = R @ T[:3, :3]
+        rect = _label_rect(label_size)
+        parts.append(Hp[:, None] + np.matmul(rect, HR.transpose(0, 2, 1)))
+        radii.append(np.zeros(len(rect))), env.append(np.ones(len(rect), bool)), bod.append(np.ones(len(rect), bool))
+    idx, local = fore_local("right", SEGMENT_LINKS, MESH_STEP[bool(coarse)])
+    parts.append(lp[:, idx] + np.matmul(lR[:, idx], local[..., None])[..., 0])
+    radii.append(np.zeros(len(local))), env.append(np.zeros(len(local), bool)), bod.append(np.ones(len(local), bool))
+    return np.concatenate(parts, 1), np.concatenate(radii), np.concatenate(env), np.concatenate(bod)
+
+
+def arm_points(ik, q, thickness_m=0., label=False, label_size=(.06, .09)):
+    """1つの姿勢の右腕の形。(点, 半径, 机・箱・山と比べる点, 自分の体と比べる点)（arm_batch）。"""
+    P, r, env, bod = arm_batch(ik, [q], label, label_size=label_size)
+    return P[0], r, env, bod
 
 
 def path_margin(ik, scene, path, thickness_m, label=False):
     """経路の各姿勢の余裕の最小 (余裕, 相手の名前)。"""
     worst = (np.inf, "")
-    for q in path:
-        pts, radii = arm_points(ik, q, thickness_m, label)
-        for name, m in scene.margins(pts, radii):
+    path = list(path)
+    for i in range(0, len(path), 64):
+        P, r, env, bod = arm_batch(ik, path[i:i + 64], label)
+        n = len(P)
+        for name, m in scene.margins(P.reshape(-1, 3), np.tile(r, n), np.tile(env, n), np.tile(bod, n)):
             if m < worst[0]:
                 worst = (m, name)
     return worst
@@ -173,13 +222,28 @@ def path_margin(ik, scene, path, thickness_m, label=False):
 
 # -- 計画 --
 
-def solve_chain(ik, names, targets, q0=None):
-    """targets の順に解く。前の解を次の初期値にする（解の枝をつなぐ）。"""
+def body_accept(ik, scene, label=False):
+    """IK の解を通す条件（自分の体までの余裕 [m]）。scene に自分の体がなければ None。"""
+    from .self_collision import BodyObstacle
+    bodies = [(n, o) for n, o in scene.boxes if isinstance(o, BodyObstacle)]
+    if not bodies:
+        return None
+    only = Scene(scene.clearance, bodies)
+
+    def accept(q):
+        P, r, env, bod = arm_batch(ik, [q], label)
+        return min(m for _, m in only.margins(P[0], r, env, bod))
+    return accept
+
+
+def solve_chain(ik, names, targets, q0=None, accept=None, prefer=None):
+    """targets の順に解く。前の解を次の初期値にする（解の枝をつなぐ）。accept と prefer は RightIK.solve と同じ
+    （prefer は一様サンプルから解くときだけ使う）。"""
     sols, q = {}, q0
     for name in names:
-        sol = ik.solve(targets[name], q)
+        sol = ik.solve(targets[name], q, accept, None if q is not None else prefer)
         if not sol.ok and q is not None:  # 前の解からつながらなければ、一様サンプルからも試す
-            alt = ik.solve(targets[name])
+            alt = ik.solve(targets[name], accept=accept, prefer=prefer)
             sol = alt if alt.ok else sol
         sols[name] = sol
         if not sol.ok:
@@ -196,12 +260,15 @@ def plan_vertical(ik, plan, scene, q_start, thickness_m, label_before, lowered=N
     """
     from .right_path import path_to
     t = plan.targets
-    sols, bad = solve_chain(ik, ["pre", "bottom", "lift", "wait"], t)  # 押し付けの下端は予備位置の解から続けて解く
+    # 押し付けの下端は予備位置の解から続けて解く。どの解も自分の体に近づきすぎないものだけを通す
+    # （右手を左寄りに伸ばすと、肘が胸の前に入る解がある）
+    accept = body_accept(ik, scene, True)  # 持上げより後は荷札を持っているので、どの解も荷札を含めて比べる
+    sols, bad = solve_chain(ik, ["pre", "bottom", "lift", "wait"], t, accept=accept, prefer=q_start)
     plan.solutions = sols
     if bad:
         return plan.fail("%s の IK が解けない（%s）" % (bad, sols[bad].reason))
     q_wait, q_pre = sols["wait"].q, sols["pre"].q
-    down, err = ik.line(q_wait, t["wait"], t["pre"], step_m=.01)  # 待機位置から予備位置へは鉛直に下ろす
+    down, err = ik.line(q_wait, t["wait"], t["pre"], step_m=.01, accept=accept)  # 待機位置から予備位置へは鉛直に下ろす
     if err:
         return plan.fail("待機位置から予備位置への直線の IK が解けない（%s）" % err.reason)
     to_wait, how = path_to(ik, scene, q_start, q_wait, t["wait"][:3, 2], t["wait"][:3, 3], thickness_m, label_before)
@@ -209,10 +276,10 @@ def plan_vertical(ik, plan, scene, q_start, thickness_m, label_before, lowered=N
         return plan.fail(how)
     plan.method = how
     approach = list(to_wait) + down
-    press, err = ik.line(q_pre, t["pre"], t["bottom"])
+    press, err = ik.line(q_pre, t["pre"], t["bottom"], accept=accept)
     if err:
         return plan.fail("押し付けの直線の IK が解けない（%s）" % err.reason)
-    lift, err = ik.line(press[-1], t["bottom"], t["lift"])
+    lift, err = ik.line(press[-1], t["bottom"], t["lift"], accept=accept)
     if err:
         return plan.fail("持上げの直線の IK が解けない（%s）" % err.reason)
     plan.approach, plan.press, plan.lift = approach, press, lift

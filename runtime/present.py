@@ -41,8 +41,10 @@ def check(ctx, waist, arm, offline, quiet=False):
     T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])
     from . import offload
     from .approach import desk_tags
+    from .self_guard import body_spec
     ap = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames,
-                       tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+                       tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map,
+                       body=body_spec(ctx, [waist[0], waist[1], ctx.cfg.waist_pitch_rad], "left", offline))
     if not ap.ok:
         print("[approach] NG: %s" % ap.reason)
         return False
@@ -55,8 +57,10 @@ def check(ctx, waist, arm, offline, quiet=False):
         if not quiet:
             print("[present] lift の記録がないので、上面の中心で吸着したとして確認する")
     K, wh = intrinsics(ctx, nominal=quiet)
+    from .self_guard import body_spec
     plan = plan_present_route(frames.torso_from_optical(), T_tcp_box, size, lift_q, ap.down, ap.side, K, wh,
-                              ctx.cfg["present"], ctx.cfg["ik"])
+                              ctx.cfg["present"], ctx.cfg["ik"],
+                              body=body_spec(ctx, [waist[0], waist[1], ctx.cfg.waist_pitch_rad], "left", offline))
     report(plan, quiet)
     return plan.ok
 
@@ -88,8 +92,9 @@ def run_present(ctx):
     a = ctx.approach
     q = np.asarray(ctx.bridge.latest().arm)
     # 持上げ後に推定した T_tcp_box で、経路とスピンドルの回転の間に箱が胴体に入らないものを選ぶ
+    from .self_guard import body_spec
     plan = offload.call(plan_present_route, T_to, T_tcp_box, size, q, a["down"], a["side"], K, wh,
-                        ctx.cfg["present"], ik_cfg)
+                        ctx.cfg["present"], ik_cfg, body=body_spec(ctx, ctx.bridge.latest().waist, "left"))
     report(plan)
     if not plan.ok:
         raise RuntimeError(plan.reason)

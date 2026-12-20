@@ -100,3 +100,7 @@ ocr:
 place:
   clearance_m: 0.003
   release_wait_s: 1.0
+
+self_collision:          # 自己干渉（腕・手・持った物 と 胴体・頭・骨盤・脚・もう一方の腕）。controller/self_collision.py
+  enabled: true
+  clearance_m: 0.01      # これより近づく経路・腰の角度は計画で避け、指令の直前でも止める（点の間隔が約 1 cm）

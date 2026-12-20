@@ -81,18 +81,23 @@ class RightChain:
             return p, R, [origins[l] for l in links]
         return p, R
 
-    def batch(self, Q):
-        """Q (n, 7) の TCP の位置 (n, 3) と回転 (n, 3, 3)。"""
+    def batch(self, Q, links=()):
+        """Q (n, 7) の TCP の位置 (n, 3) と回転 (n, 3, 3)。links を渡すと、そのリンクの位置 (n, L, 3) と
+        回転 (n, L, 3, 3) も返す。"""
         Q = np.asarray(Q, float)
         n = len(Q)
         p, R = np.zeros((n, 3)), np.tile(np.eye(3), (n, 1, 1))
-        k = 0
-        for xyz, rot, axis, _, _, _ in self.chain:
+        k, frames = 0, {}
+        for xyz, rot, axis, _, _, child in self.chain:
             p = p + R @ xyz
             R = R @ rot
             if axis is not None:
                 R = R @ Rotation.from_rotvec(axis[None] * Q[:, k:k + 1]).as_matrix()
                 k += 1
+            if child in links:
+                frames[child] = (p, R)
+        if links:
+            return p, R, np.stack([frames[l][0] for l in links], 1), np.stack([frames[l][1] for l in links], 1)
         return p, R
 
 
@@ -145,14 +150,19 @@ class RightIK:
             self._seeds = (Q, p + R @ self.T_tcp_H[:3, 3], RH)
         return self._seeds
 
-    def seeds(self, T_target, count=6):
-        """H が目標に近く、向きも近い一様サンプルを count 個。"""
+    def seeds(self, T_target, count=6, prefer=None):
+        """H が目標に近く、向きも近い一様サンプルを count 個。prefer（関節角）を渡すと、それに近いことも
+        加えた順のものを count 個足す。"""
         Q, P, RH = self._seed_table()
         T = np.asarray(T_target, float)
         cost = (np.linalg.norm(P - T[:3, 3], axis=1)
                 + .1 * np.linalg.norm(RH[:, :, 2] - T[:3, 2], axis=1)
                 + .05 * np.linalg.norm(RH[:, :, 1] - T[:3, 1], axis=1))
-        return Q[np.argsort(cost)[:count]]
+        out = Q[np.argsort(cost)[:count]]
+        if prefer is not None:
+            near = cost + .03 * np.linalg.norm(Q - np.asarray(prefer, float), axis=1)
+            out = np.vstack([Q[np.argsort(near)[:count]], out])
+        return out
 
     def evaluate(self, q, T_target):
         H = self.H(q)
@@ -184,21 +194,35 @@ class RightIK:
         x0 = np.clip(initial, lo + 1e-6, hi - 1e-6)
         return least_squares(residual, x0, bounds=(lo, hi), gtol=1e-10, max_nfev=200).x
 
-    def solve(self, T_target, initial=None):
-        """解けた中でもっとも残差の小さいもの。initial があればそれだけから解く（解の枝をつなぐ）。"""
+    def solve(self, T_target, initial=None, accept=None, prefer=None):
+        """解けた中でもっとも残差の小さいもの。initial があればそれだけから解く（解の枝をつなぐ）。
+
+        accept(q) は姿勢の余裕 [m]（自分の体など）。負なら、その解は通さない（初期値を増やして探す）。
+        prefer（関節角）を渡すと、通った解のうち prefer にもっとも近いものを選ぶ（いまの姿勢から大きく
+        組み替えずに済む解。組み替えると、途中で腕が机や山を通りやすい）。
+        """
         T = np.asarray(T_target, float)
-        starts = [np.asarray(initial, float)] if initial is not None else list(self.seeds(T))
+        count = 6 if accept is None and prefer is None else 24
+        starts = [np.asarray(initial, float)] if initial is not None else list(self.seeds(T, count, prefer))
         best = None
         for q0 in starts:
             sol = self.evaluate(self._fit(T, q0), T)
-            key = (not sol.ok, sol.residual_m + .001 * sol.tilt_deg)
+            if sol.ok and accept is not None:
+                m = float(accept(sol.q))
+                if m < 0:
+                    sol = Solution(sol.q, sol.residual_m, sol.tilt_deg, sol.yaw_deg, sol.margin_rad, False,
+                                   "自分の体と干渉（余裕 %.1f mm）" % (1000 * m))
+            if sol.ok and prefer is not None:
+                key = (False, float(np.linalg.norm(sol.q - np.asarray(prefer, float))))
+            else:
+                key = (not sol.ok, sol.residual_m + .001 * sol.tilt_deg)
             if best is None or key < best[0]:
                 best = (key, sol)
-            if sol.ok and initial is None and sol.margin_rad > .05:
+            if sol.ok and initial is None and prefer is None and sol.margin_rad > .05:
                 break
         return best[1]
 
-    def line(self, q0, T_from, T_to, step_m=.002):
+    def line(self, q0, T_from, T_to, step_m=.002, accept=None):
         """T_from から T_to へ、H を直線で step_m ごとに解いた関節の列（q0 は T_from の解）。
 
         1点でも判定に通らなければ、その Solution を2つめに返す。
@@ -209,7 +233,7 @@ class RightIK:
         for i in range(1, n + 1):
             T = a.copy()
             T[:3, 3] = a[:3, 3] + (b[:3, 3] - a[:3, 3]) * i / n
-            sol = self.solve(T, q)
+            sol = self.solve(T, q, accept)
             if not sol.ok:
                 return path, sol
             q = sol.q

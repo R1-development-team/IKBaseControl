@@ -3,6 +3,8 @@
 形状は URDF の collision を点の集まりで近似する（IK 座標 = pelvis0）。
 - 吸着ハンド（stator の箱 3 つ、stator / rotor の円柱）: 表面を step 間隔で点にし、半径 0。
 - 前腕〜手首（collision がメッシュのリンク）: 関節原点を結ぶ線分を、半径 WRIST_RADIUS の太さとみなす。
+- 自分の体と比べる点: 前腕〜手の visual のメッシュの表面の点（controller/self_collision.py の fore_local）。
+  半径を BODY_ONLY（負）にして並べ、箱・机とは比べない（線分の太さは、胸や脚の近くで大きすぎるため）。
 
 障害物は直方体（OBB）の集まりで表す。符号付き距離が連続なので、経路の最適化（path_opt.py）にそのまま使える。
 - 箱: 検出した直方体。
@@ -22,6 +24,7 @@ TIP = "left_suction_tcp"
 SEGMENT_LINKS = ("left_elbow_link", "left_wrist_roll_link", "left_wrist_pitch_link", "left_wrist_yaw_link",
                  "left_suction_stator_link")
 WRIST_RADIUS = .04  # 前腕・手首の太さ（半径）
+BODY_ONLY = -1.  # 半径がこれ以下の点は自分の体とだけ比べる（メッシュの点。体との半径は BODY_ONLY − 半径）
 STEP = .01
 TABLE_DEPTH = .60  # 机の板の厚み（机の面から下へ）。下の空間には手を入れない
 
@@ -127,7 +130,24 @@ class ArmShape:
             n = max(2, int(np.ceil(np.linalg.norm(b - a) / self.step)) + 1)
             pts.append(a + np.linspace(0, 1, n)[:, None] * (b - a))
             radii.append(np.full(n, WRIST_RADIUS + (self.pad if n > 2 else 0.)))
+        idx, local = self.mesh()
+        for k, name in enumerate(SEGMENT_LINKS):
+            T, sel = f[name], idx == k
+            pts.append(local[sel] @ T[:3, :3].T + T[:3, 3])
+        radii.append(np.full(len(local), BODY_ONLY - self.mesh_pad))
         return np.vstack(pts), np.concatenate(radii)
+
+    def mesh(self):
+        """前腕〜手のメッシュの点（SEGMENT_LINKS のどれの座標か, 点）。細かい形状は 2 cm、粗い形状は 5 cm 間隔で、
+        粗い形状は点の間の隙間を半径 mesh_pad で埋める（細かい形状より必ず太く）。"""
+        if not hasattr(self, "_mesh"):
+            from .self_collision import fore_local
+            step = .02 if self.step <= STEP else .05
+            self.mesh_pad = 0. if self.step <= STEP else step / np.sqrt(2)
+            idx, local = fore_local("left", SEGMENT_LINKS, step)
+            order = np.argsort(idx, kind="stable")
+            self._mesh = (idx[order], local[order])
+        return self._mesh
 
 
     def batch(self, Q):
@@ -151,7 +171,7 @@ class ArmShape:
         pts, radii = [], []
         for name, local in self.points.items():
             F = frames[name]
-            pts.append(np.einsum("nij,pj->npi", F[:, :3, :3], local) + F[:, None, :3, 3])
+            pts.append(np.matmul(local, F[:, :3, :3].transpose(0, 2, 1)) + F[:, None, :3, 3])
             radii.append(np.full(len(local), self.pad))
         if not hasattr(self, "_seg_n"):
             f0 = self.frames(np.zeros(len(Q[0])))
@@ -163,6 +183,11 @@ class ArmShape:
             u = np.linspace(0, 1, n)
             pts.append(a[:, None, :] + u[None, :, None] * (b - a)[:, None, :])
             radii.append(np.full(n, WRIST_RADIUS + (self.pad if n > 2 else 0.)))
+        idx, local = self.mesh()
+        for k, name in enumerate(SEGMENT_LINKS):
+            F, sel = frames[name], idx == k
+            pts.append(np.matmul(local[sel], F[:, :3, :3].transpose(0, 2, 1)) + F[:, None, :3, 3])
+        radii.append(np.full(len(local), BODY_ONLY - self.mesh_pad))
         return np.concatenate(pts, axis=1), np.concatenate(radii)
 
 
@@ -214,9 +239,17 @@ class Obstacles:
         return Obstacles(T, size, self.clearance, table=self.table)
 
     def margins(self, pts, radii):
-        """各点の (箱までの余裕, 机までの余裕)。負なら干渉。"""
-        return (self.box.distance(pts) - radii - self.clearance,
-                self.table.distance(pts) - radii - self.clearance)
+        """各点の (箱までの余裕, 机までの余裕)。負なら干渉。自分の体とだけ比べる点（BODY_ONLY）は無限大。"""
+        radii = np.asarray(radii, float)
+        use = radii > BODY_ONLY
+        if use.all():
+            return (self.box.distance(pts) - radii - self.clearance,
+                    self.table.distance(pts) - radii - self.clearance)
+        b, t = np.full(len(pts), np.inf), np.full(len(pts), np.inf)
+        p, r = pts[use], radii[use]
+        b[use] = self.box.distance(p) - r - self.clearance
+        t[use] = self.table.distance(p) - r - self.clearance
+        return b, t
 
     def worst(self, pts, radii):
         """(箱までの余裕の最小, 机までの余裕の最小)。"""

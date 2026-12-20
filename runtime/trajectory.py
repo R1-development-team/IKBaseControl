@@ -56,6 +56,8 @@ def follow(ctx, path, tol, settle_s=0., speed_ratio=SPEED_RATIO, accel=ACCEL):
     path = [np.asarray(q, float) for q in path]
     if not path:
         return 0.
+    from .self_guard import check
+    check(ctx, "left", path, what="左腕の経路")  # 自己干渉があれば動かさない
     bridge = ctx.bridge
     length, at = sampler([np.asarray(bridge.latest().arm, float)] + path)
     total, s = profile(length, speed_ratio * ctx.cfg.control.arm_speed, accel)

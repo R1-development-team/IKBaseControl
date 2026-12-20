@@ -66,10 +66,10 @@ class SimScene:
         scene.desk = Solid("机", box_pose([L["desk_edge_x_m"] + .30, 0., z - .02]), np.array([.60, 1.20, .04]), DESK)
         pitch = s["label_thickness_m"] + s["velcro_thickness_m"]
         yaw = np.radians(L["preferred_yaw_deg"])
-        top = z + L["offline_platform_m"]  # 3つの山を1つの台に載せる（台は山の外形を sim.platform_margin_m 広げた板）
+        top = z + L["offline_platform_m"]  # 3つの山を1つの台に載せる（台は山の外形を labels.platform_margin_m 広げた板）
         xy = np.asarray(L["workspace"], float)
         lo, hi = xy.min(0) - [.045, .045], xy.max(0) + [.045, .045]  # 荷札の外形（長辺 90 mm を x 向きとして）
-        m = s["platform_margin_m"]
+        m = L["platform_margin_m"]
         lo, hi = lo - m, hi + m
         scene.platforms["台"] = Solid("台", box_pose(list((lo + hi) / 2) + [top - L["offline_platform_m"] / 2]),
                                      np.array(list(hi - lo) + [L["offline_platform_m"]]), PLATFORM)

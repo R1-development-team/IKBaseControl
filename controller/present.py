@@ -159,13 +159,25 @@ def tcp_goal(T_torso_opt, R_tcp_box_face_normal, t_tcp_box, d, half):
     return T_torso_opt @ pose(R_opt_tcp, p)
 
 
+def self_check(body, q, T_tcp_box, size, spindle_degs=(0.,)):
+    """左腕 q で箱を持ったとき（スピンドル角ごと）の自己干渉の余裕の最小と組。body=(関節角の dict, clearance)。"""
+    from .body import spindle_rot
+    from .self_collision import ARM_NAMES_LEFT, self_margin
+    qd = dict(body[0], **dict(zip(ARM_NAMES_LEFT, (float(x) for x in q))))
+    return min(self_margin(qd, body[1], ("left", spindle_rot(s) @ T_tcp_box, size, "left_suction_tcp"), limit=.06)
+               for s in spindle_degs)
+
+
 def plan_present(T_torso_opt, T_tcp_box, size, seed_q, K, image_wh, present_cfg, ik_cfg, ik=None, fk=None,
-                 accept=None):
+                 accept=None, body=None):
     """fk を渡すと、スピンドルの1回転で箱が胴体に入らないことも条件にする（入るなら 3 cm 遠ざけて解き直す）。
+    body=(関節角の dict, clearance) を渡すと、提示の姿勢でスピンドルを1回転する間の自己干渉
+    （腕・手・箱 と 胴体・頭・骨盤・脚・右腕。controller/self_collision.py）も条件にする。
 
     accept(plan) -> (bool, 理由) を渡すと、条件を満たす候補を余裕の大きい順に渡し、最初に通ったものを返す。
     """
     ik = ik or PresentIK()
+    self_body = body
     target = present_cfg["face_distance_m"]
     lo, hi = present_cfg["face_distance_range_m"]
     push = present_cfg.get("rotation_push_m", .03)
@@ -193,6 +205,10 @@ def plan_present(T_torso_opt, T_tcp_box, size, seed_q, K, image_wh, present_cfg,
             body = sweep_intrusion(fk, T_tcp_box, size, q, clearance)
             if body > 0:
                 return None, "d=%.2f: スピンドルを回すと箱が胴体に %.1f mm 入る" % (d, 1000 * body), True
+        if self_body is not None:
+            m, who = self_check(self_body, q, T_tcp_box, size, np.arange(0., 360., 30.))
+            if m < 0:
+                return None, "d=%.2f: スピンドルを回すと%sの余裕が %.1f mm" % (d, who, 1000 * m), True
         margin = float(np.min(np.minimum(q - ik.arm.bounds[0], ik.arm.bounds[1] - q)))
         return PresentPlan(True, "ok", q, float(d), ik.torso_from_tcp(q), views, margin, body_mm=1000 * body), "", False
 
@@ -219,8 +235,12 @@ def plan_present(T_torso_opt, T_tcp_box, size, seed_q, K, image_wh, present_cfg,
     return PresentPlan(False, reasons[-1] if reasons else "候補なし")
 
 
-def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, image_wh, present_cfg, ik_cfg):
-    """持上げ位置から提示位置までの経路ごと計画する。箱が胴体に入らない経路だけを返す（返却は逆にたどる）。"""
+def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, image_wh, present_cfg, ik_cfg,
+                       body=None):
+    """持上げ位置から提示位置までの経路ごと計画する。箱が胴体に入らない経路だけを返す（返却は逆にたどる）。
+
+    body=(関節角の dict, clearance) を渡すと、経路の間の自己干渉もない経路だけを返す。
+    """
     from .pick import TorsoFK, line, make_ik
     fk, pik = TorsoFK(), PresentIK()
     ik = make_ik(down, side, ik_cfg)
@@ -241,11 +261,18 @@ def plan_present_route(T_torso_opt, T_tcp_box, size, lift_q, down, side, K, imag
             depth, _ = path_intrusion(fk, T_tcp_box, size, route, 0., clearance)
             if depth > 0:
                 return False, "%.0f mm 上げてから運ぶ途中で、箱が胴体に %.1f mm 入る" % (1000 * raise_m, 1000 * depth)
+            if body is not None:
+                from .self_collision import ARM_NAMES_LEFT, path_self_margin
+                states = [dict(body[0], **dict(zip(ARM_NAMES_LEFT, (float(x) for x in q)))) for q in route]
+                held = ("left", T_tcp_box, size, "left_suction_tcp")
+                m, who = path_self_margin(states, body[1], held, step=.05)
+                if m < 0:
+                    return False, "%.0f mm 上げてから運ぶ途中で、%sの余裕が %.1f mm" % (1000 * raise_m, who, 1000 * m)
             plan.route, plan.raise_m = route, raise_m
             plan.body_mm = max(plan.body_mm, 1000 * depth)
             return True, ""
         plan = plan_present(T_torso_opt, T_tcp_box, size, raise_path[-1], K, image_wh, present_cfg, ik_cfg,
-                            ik=pik, fk=fk, accept=accept)
+                            ik=pik, fk=fk, accept=accept, body=body)
         if plan.ok:
             return plan
         reasons.append(plan.reason)

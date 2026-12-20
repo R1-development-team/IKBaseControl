@@ -19,6 +19,7 @@ from scipy.spatial.transform import Rotation
 
 from .clearance import ArmShape, Obstacles, joint_path, path_clearance
 from .path_opt import optimize
+from .self_collision import BodyObstacle, WithBody
 from .g1_kinematics import URDF, TorsoFrames, inverse
 from .top_ik import G1_AZIMUTH, TopIK
 
@@ -212,7 +213,19 @@ def via_path_to(ik, arm_q, via_q, normal, top, obstacles):
         path = optimize(coarse, fine, obstacles, arm_q, via_q, ik.bounds, init=seed)
         if path is not None:
             return path, "手を上げる経路から最適化"
-    return None, "待機位置への経路がすべて箱・机に干渉"
+    return None, "待機位置への経路がすべて箱・机・自分の体に干渉"
+
+
+_BODY = {}
+
+
+def body_obstacle(q, T_ik_pelvis, clearance):
+    """左腕から見た自分の体（プロセスごとに同じものを使い回す）。"""
+    key = (tuple(sorted((k, round(v, 4)) for k, v in q.items())), tuple(np.round(T_ik_pelvis, 5).ravel()), clearance)
+    if key not in _BODY:
+        _BODY.clear()
+        _BODY[key] = BodyObstacle("left", q, T_ik_pelvis, clearance)
+    return _BODY[key]
 
 
 def plan_candidate(task):
@@ -231,12 +244,14 @@ def plan_candidate(task):
     clear = pick_cfg.get("clearance_m", .01)
     obstacles = Obstacles(T_ik_box, box_size, clear, pick_cfg.get("desk_extent_m", .08), c["tags"],
                           pick_cfg.get("table_margin_m", .05))
+    if c.get("body") is not None:  # 自分の体も避ける
+        obstacles = WithBody(obstacles, body_obstacle(*c["body"]))
     touching = obstacles.lowered_top(pick_cfg["press_m"] + clear + CUP_HEIGHT)  # 接触の区間は吸着カップが上面に触れてよい
     fail = ApproachPlan(False, "", top_torso=c["top_torso"])
     ik = TorsoTopIK(-normal, side, ik_cfg["max_residual_m"], ik_cfg["max_tilt_deg"])
     start_clear = path_clearance(arm_shape(), obstacles, [arm_q])
     if start_clear < 0:
-        fail.reason = "開始姿勢がすでに箱・机に近い（%.0f mm）。机の広さ（table_margin_m）を見直す" % (1000 * start_clear)
+        fail.reason = "開始姿勢がすでに箱・机・自分の体に近い（%.0f mm）。机の広さ（table_margin_m）を見直す" % (1000 * start_clear)
         return fail
     try:
         via_q = ik.solve(via, ik.home(via))
@@ -282,11 +297,13 @@ def plan_candidate(task):
 
 
 def plan_approach(box_T_torso, box_size, T_torso_pelvis, arm_q, pick_cfg, ik_cfg, frames=None, tags_torso=(),
-                  map_fn=map):
+                  map_fn=map, body=None):
     """box_T_torso は torso ← box（+z が上面の法線）。返す関節角は左腕7軸。
 
     tags_torso は机の AprilTag の中心（torso 座標）。机の広さに使う。
-    map_fn で候補を並列に解く（既定は順に解く）。T_torso_pelvis は使わないが、呼び出し側との互換のため残す。
+    map_fn で候補を並列に解く（既定は順に解く）。
+    body=(関節角の dict, clearance) を渡すと、自分の体（胴体・頭・骨盤・脚・右腕。controller/self_collision.py）も
+    障害物にする。T_torso_pelvis はそのときの脚・骨盤の位置に使う。
     """
     frames = frames or TorsoFrames()
     T_ik_torso = inverse(frames.torso_from_pelvis(np.zeros(3)))  # pelvis0 ← torso
@@ -294,7 +311,8 @@ def plan_approach(box_T_torso, box_size, T_torso_pelvis, arm_q, pick_cfg, ik_cfg
     tags = [T_ik_torso[:3, :3] @ np.asarray(p) + T_ik_torso[:3, 3] for p in tags_torso]
     common = dict(T_ik_box=T_ik_box, box_size=np.asarray(box_size, float), arm_q=np.asarray(arm_q, float),
                   pick_cfg=dict(pick_cfg), ik_cfg=dict(ik_cfg), tags=tags,
-                  top_torso=box_T_torso[:3, 3] + box_T_torso[:3, 2] * box_size[2] / 2)
+                  top_torso=box_T_torso[:3, 3] + box_T_torso[:3, 2] * box_size[2] / 2,
+                  body=None if body is None else (body[0], T_ik_torso @ np.asarray(T_torso_pelvis, float), body[1]))
     tasks = [dict(side=side, height=h, common=common)
              for side in pad_sides(T_ik_box[:3, :3], T_ik_box[:3, 2]) for h in VIA_HEIGHTS]
     plans = list(map_fn(plan_candidate, tasks))

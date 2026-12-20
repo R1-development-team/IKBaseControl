@@ -94,6 +94,8 @@ class Context:
             self.world["box"] = W.load_box(Tp)
         if self.stack_name not in self.world["stacks"]:
             raise RuntimeError("山 %s が label_detect の結果にない" % self.stack_name)
+        sample = self.bridge.latest()  # 自己干渉の確認に使う、いまの腰と左腕
+        self.world["waist"], self.world["left_arm"] = list(sample.waist), list(sample.arm)
 
     def close(self):
         if self._hand is not None:

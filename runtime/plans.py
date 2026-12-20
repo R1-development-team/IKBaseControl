@@ -3,7 +3,8 @@
 座標は torso。world は次のキーを持つ dict:
   T_torso_pelvis: 4x4
   desk_z_pelvis: 机の面の pelvis z、desk_edge_x: 机の手前の縁の pelvis x
-  stacks: {名前: dict(center, up, long, height_m)}。山は台に載っていてよく、台は山の外形の柱として扱う
+  stacks: {名前: dict(center, up, long, height_m)}。山は台に載っていてよい。台は形が分からないので、
+          すべての山の外形を labels.platform_margin_m 広げた板（上面は山の下面、下は机）とみなす（platform_obb）
   box: dict(T, size) または None（置いた箱）
 """
 import numpy as np
@@ -38,9 +39,94 @@ def scene_of(raw, world, with_box=True):
     desk_point = Tp[:3, :3] @ [0., 0., world["desk_z_pelvis"]] + Tp[:3, 3]
     objs += [("山 %s" % n, stack_obb(stack_of(n, d), L["size_m"], desk_point, L["support_margin_m"]))
              for n, d in world["stacks"].items()]
+    platform = platform_obb(raw, world)
+    if platform is not None:
+        objs.append(("台", platform))
     if with_box and world.get("box") is not None:
         objs.append(("箱", OBB(world["box"]["T"], world["box"]["size"])))
+    body = body_of(raw, world)
+    if body is not None:
+        objs.append(("自分の体", body))
     return Scene(raw["labeling"]["clearance_m"], objs)
+
+
+def platform_obb(raw, world):
+    """山を載せた台。すべての山の外形（荷札の大きさ）を labels.platform_margin_m 広げた、山の向きの板。
+
+    上面は山の下面（上面から厚さ height_m だけ下）のいちばん低いところ、下面は机の面。山が机に直接
+    置かれている（台がない）ときは None。
+    """
+    L = raw["labels"]
+    stacks = [stack_of(n, d) for n, d in world["stacks"].items()]
+    if not stacks:
+        return None
+    T0 = stacks[0].frame()
+    inv = np.linalg.inv(T0)
+    w, l = L["size_m"]
+    pts, tops = [], []
+    for s in stacks:
+        T = s.frame()
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                pts.append((inv @ np.r_[T[:3, :3] @ [sx * w / 2, sy * l / 2, 0.] + T[:3, 3], 1.])[:3])
+        tops.append((inv @ np.r_[s.center - s.up * s.height_m, 1.])[2])
+    Tp = np.asarray(world["T_torso_pelvis"], float)
+    desk = (inv @ np.r_[Tp[:3, :3] @ [0., 0., world["desk_z_pelvis"]] + Tp[:3, 3], 1.])[2]
+    top = min(tops)
+    if top - desk < .005:
+        return None
+    pts = np.array(pts)
+    m = float(L.get("platform_margin_m", 0.))
+    lo, hi = pts[:, :2].min(0) - m, pts[:, :2].max(0) + m
+    T = T0.copy()
+    T[:3, 3] = (T0 @ np.r_[(lo + hi) / 2, (top + desk) / 2, 1.])[:3]
+    return OBB(T, [hi[0] - lo[0], hi[1] - lo[1], top - desk])
+
+
+def box_overlap(raw, world, step=.01):
+    """置いた箱が、台か山に重なっていれば (重なりの深さ [m], 相手の名前)。重ならなければ None。"""
+    from controller.clearance import box_surface
+    box = world.get("box")
+    if box is None:
+        return None
+    T, size = np.asarray(box["T"], float), np.asarray(box["size"], float)
+    pts = box_surface(size, step) @ T[:3, :3].T + T[:3, 3]
+    pts = np.vstack([pts, T[:3, 3]])
+    worst = None
+    for name, obb in scene_of(raw, world, with_box=False).boxes:
+        if name == "台" or name.startswith("山 "):
+            d = float(np.min(obb.distance(pts)))
+            if d < 0 and (worst is None or d < worst[0]):
+                worst = (-d, name)
+    return worst
+
+
+_BODY = {}
+
+
+def body_of(raw, world):
+    """右腕から見た自分の体（胴体・頭・骨盤・脚・左腕。controller/self_collision.py）。torso 座標。
+
+    腰と左腕は world の waist と left_arm（なければ立ち姿勢の記録）。距離は Scene の clearance に
+    self_collision.clearance_m を足りない分だけ足す（Scene の余裕は labeling.clearance_m で引く）。
+    """
+    s = raw.get("self_collision", {})
+    if not s.get("enabled", False):
+        return None
+    from controller.self_collision import BodyObstacle, joint_dict
+    from controller.g1_kinematics import ARM_NAMES, WAIST_NAMES
+    import json
+    from . import results
+    home = json.loads(results.HOME.read_text())["joint_positions_rad"]
+    waist = world.get("waist") or [home[n] for n in WAIST_NAMES]
+    left = world.get("left_arm") or [home[n] for n in ARM_NAMES]
+    Tp = np.asarray(world["T_torso_pelvis"], float)
+    extra = max(0., float(s.get("clearance_m", .01)) - float(raw["labeling"]["clearance_m"]))
+    key = (tuple(np.round(waist, 4)), tuple(np.round(left, 4)), tuple(np.round(Tp, 5).ravel()), extra)
+    if key not in _BODY:
+        _BODY.clear()
+        _BODY[key] = BodyObstacle("right", joint_dict(waist, left, None), Tp, extra)
+    return _BODY[key]
 
 
 def _apply(E, targets):
@@ -62,8 +148,9 @@ def plan_take(raw, world, name, q_start, E=None):
     plan = None
     for h in heights:
         targets = _apply(E, take_targets(stack, dict(raw, take=dict(raw["take"], wait_height_m=h))))
+        # 押し付けの区間は、山の上面と台の上面だけを下げて比べる（山が薄いと、台の上面にも clearance より近づく）
         plan = plan_vertical(solver, Plan(targets), scene_of(raw, world), q_start, 0., False,
-                             lowered=(("山 %s" % name,), press_depth(raw["take"])))
+                             lowered=(("山 %s" % name, "台"), press_depth(raw["take"])))
         plan.targets["wait_height_m"] = h
         if plan.ok:
             break
@@ -81,6 +168,10 @@ def plan_attach_one(raw, world, index, raise_m, q_start, E=None):
     targets["wait"] = targets["wait"].copy()
     targets["wait"][:3, 3] += up * raise_m
     plan = Plan(_apply(E, targets))
+    overlap = box_overlap(raw, world)
+    if overlap is not None:
+        plan.targets["index"], plan.targets["raise_m"] = index, raise_m
+        return plan.fail("箱が%sに %.0f mm 重なっている（箱の置き場所を台から離す）" % (overlap[1], 1000 * overlap[0]))
     # 押し当ての区間は、ゲル面が箱の上面より stroke − standoff だけ下に入ってよい
     plan_vertical(solver, plan, scene_of(raw, world), q_start, 0., True,
                   lowered=(("箱",), press_depth(raw["attach"])))

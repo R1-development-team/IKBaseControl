@@ -35,7 +35,7 @@ def offline_world(cfg, waist):
     T[:3, :3] = R @ [[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]]
     T[:3, 3] = R @ [A["box_region"][0], A["box_region"][1], z + size[2] / 2] + t
     return dict(T_torso_pelvis=Tp, desk_z_pelvis=z, desk_edge_x=L["desk_edge_x_m"], up=up, stacks=stacks,
-                box=dict(T=T, size=size))
+                box=dict(T=T, size=size), waist=[float(x) for x in waist])  # 左腕は立ち姿勢の記録
 
 
 def home_waist():

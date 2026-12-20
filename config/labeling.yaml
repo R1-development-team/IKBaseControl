@@ -62,10 +62,11 @@ labels:
   min_area_px: 400
   timeout_s: 20.0
   # --check-ik --offline で仮定する山の中心（pelvis の x, y）。実機では検出した位置を使う（山は右手が届いて画角に入る範囲に置く）
-  workspace: [[0.36, 0.02], [0.36, -0.07], [0.36, -0.16]]   # 台 10 cm で、腰 5° と 10° の両方で届いて写る範囲 x 0.28〜0.40、y +0.08〜−0.16 の中。間隔 9 cm
+  workspace: [[0.44, -0.04], [0.44, -0.12], [0.44, -0.20]]   # 台 10 cm で、腰 5° と 10° の両方で自分の体に当たらずに届いて写る範囲（x 0.44 では y −0.04〜−0.20）。間隔 8 cm。箱を左手前に置くため右奥に寄せる
   offline_stack_m: 0.01          # オフラインで仮定する山の厚み
   offline_platform_m: 0.10       # オフラインで仮定する台の高さ（台は既知のデータとして持たない。実機では山の上面を depth で測る）
-  support_margin_m: 0.01         # 山の下の台を、山の外形をこれだけ広げて机まで続く柱とみなす（干渉の確認）
+  support_margin_m: 0.0          # 山を、山の外形をこれだけ広げて机まで続く柱とみなす（干渉の確認。山の下の台は platform_margin_m で別に持つ）
+  platform_margin_m: 0.03        # 台（形は分からない）を、すべての山の外形をこれだけ広げた板とみなす（干渉の確認。箱を重ねて置かない）
 
 marker:                  # 右手のカバーの ArUco マーカー
   dictionary: DICT_4X4_50
@@ -99,7 +100,7 @@ perception:              # 箱の認識（IKBaseControl の detect と同じ）
   desk_tol_m: 0.015
 
 attach:
-  box_region: [0.25, 0.13]   # 箱の上面中央（pelvis の x, y）。腰 5° と 10° の両方で届いて写る範囲（x 0.24〜0.30 では y +0.16 まで）の中で、山 A の柱から離す
+  box_region: [0.28, 0.08]   # 箱の上面中央（pelvis の x, y）。腰 5° と 10° の両方で、自分の体に当たらずに届いて写る範囲（x 0.28 では y +0.12〜−0.16）。台（x 0.365〜）の手前で、山 A から y で 12 cm 離す（近いと山 A を押すときに前腕が箱に当たる）
   box_yaw_deg: 0.0
   standoff_m: 0.005      # 予備位置: ゲル面を箱の上面のこれだけ上に IK で合わせる
   stroke_m: 0.008        # そこから垂直に下ろす量
@@ -128,9 +129,13 @@ sim:                     # runtime.run_label --sim の簡易シミュレータ�
   velcro_thickness_m: 0.003
   box_velcro_thickness_m: 0.003  # 箱の上面中央の面ファスナー（仮）
   labels_per_stack: 3            # 山1つの枚数（1枚 = 厚紙 + 面ファスナー = 4 mm）
-  platform_margin_m: 0.03       # 台（3つの山で1つ）は山の外形をこれだけ広げた板。高さは labels.offline_platform_m
+  # 台（3つの山で1つ）は山の外形を labels.platform_margin_m 広げた板。高さは labels.offline_platform_m
   pick_press_m: 0.001            # 取る: ゲル面が最上段の印刷面よりこれだけ下に入ったら付く
   release_press_m: 0.001         # 貼る: 荷札の面ファスナーが箱の面ファスナーよりこれだけ下に入ったら移る
   max_offset_m: 0.01             # 取る・貼るの、中心の水平のずれの上限
   max_tilt_deg: 5.0              # 取る・貼るの、ゲル面の傾きの上限（ik.max_tilt_deg と同じ）
   rate_hz: 200
+
+self_collision:          # 自己干渉（腕・手・持った物 と 胴体・頭・骨盤・脚・もう一方の腕）。controller/self_collision.py
+  enabled: true
+  clearance_m: 0.01      # これより近づく経路・腰の角度は計画で避け、指令の直前でも止める（点の間隔が約 1 cm）

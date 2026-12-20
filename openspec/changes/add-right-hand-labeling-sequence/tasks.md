@@ -49,5 +49,6 @@
 - [x] 7.2 押し付け（ゲル面を上面の `attach.standoff_m` 上から `attach.stroke_m` 下ろす）、保持、鉛直の離脱、画像の保存、来た経路を逆にたどる戻りを作り、`--check-ik --until label_attach` で確認する
 - [ ] 7.3 実機: `--until label_attach` で、荷札が箱に残って手から離れる `attach.stroke_m` と `attach.hold_s` を決める
 - [x] 7.5 簡易シミュレータ（`sim/`、`runtime.run_label --sim`）: 物体（机、台、山、箱、面ファスナー）、合成の RGB と depth、関節の速度上限つきの追従、吸着のルール（design §11）
+- [x] 7.7 自己干渉（全工程）: 体の点（`assets/g1/body_points.npz`）、計画の障害物（箱検査の approach・提示、荷札の取る・貼る）、右腕の IK の解の選び方、指令の直前の確認（腕の経路、腰ピッチ）。山を載せた台を障害物にし、箱を台の手前に置く（design §9、§9.1）
 - [ ] 7.6 シミュレータで A・B・C を一本通し、取った・貼ったときのずれと押し込みの量を確かめる
 - [ ] 7.4 実機: `posture` から `label_attach` まで箱 A・B・C それぞれで一本通す。要所ごとの画像（`<箱の判定>_1_label_detect` 〜 `7_end`、各 `capture.frames` 枚）を残す

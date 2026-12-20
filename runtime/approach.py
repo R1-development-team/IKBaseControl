@@ -59,8 +59,10 @@ def check(ctx, waist, arm, offline, lift=False, quiet=False):
     frames = TorsoFrames()
     T_tp = frames.torso_from_pelvis([waist[0], waist[1], ctx.cfg.waist_pitch_rad])  # posture 後の腰
     from . import offload
+    from .self_guard import body_spec
     plan = plan_approach(T_tp @ T_pb, size, T_tp, arm, ctx.cfg["pick"], ctx.cfg["ik"], frames,
-                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map,
+                         body=body_spec(ctx, [waist[0], waist[1], ctx.cfg.waist_pitch_rad], "left", offline))
     report(plan, quiet)
     if not plan.ok or not lift:
         return plan.ok
@@ -108,8 +110,10 @@ def run_approach(ctx):
     arm0 = ctx.bridge.latest().arm
     print("[approach] 経路を計画する（候補を別プロセスで並列に解く）")
     t = time.monotonic()
+    from .self_guard import body_spec
     plan = plan_approach(T_tp @ T_pb, size, T_tp, np.asarray(arm0), ctx.cfg["pick"], ctx.cfg["ik"],
-                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map)
+                         tags_torso=desk_tags(ctx, T_tp), map_fn=offload.map,
+                         body=body_spec(ctx, ctx.bridge.latest().waist, "left"))
     print("[approach] 計画 %.1f 秒" % (time.monotonic() - t))
     report(plan)
     if not plan.ok:
